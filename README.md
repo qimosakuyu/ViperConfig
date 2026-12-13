@@ -1,0 +1,49 @@
+# ViperConfig · Razer Viper V3 Pro
+
+轻量、离线的 Windows x64 原生 Win32 配置工具（零外部运行时依赖），内置中英文双语界面，参考 OP1 8k v2 四页布局。**原厂固件开箱即用，无需刷机**；若设备刷有 **v1.15.09 livehook**（或 v1.15.08）固件，则自动开放实时传感器寄存器项。
+
+An offline, single-file native Win32 x64 configuration utility for the Razer Viper V3 Pro with bilingual EN/ZH UI. **Works out of the box on stock firmware**; automatically enables live sensor register controls on **v1.15.09 livehook** (or v1.15.08).
+
+## 快速开始 / Getting Started
+
+解压并运行 `ViperConfig.exe`。接好有线鼠标，或晃动无线鼠标唤醒接收器后点 **刷新 / Refresh**。首次修改前建议先点 **导出 / Export** 备份当前板载基线（导出采用临时文件写入并回读验证后替换，失败不会破坏旧备份）。可使用 `ViperConfig.exe --preview --zh` 或 `--preview --en` 进行离线预览（不访问任何 HID 设备）。
+
+## 固件支持 / Firmware Support
+
+| 功能 / Feature | 原厂 / Stock | v1.15.09 livehook |
+|---|---|---|
+| 有线/无线回报率（无线双态持久化验证） / Polling rate (runtime + persistent) | 原生 / Native | 原生 / Native |
+| 板载 1–5 档独立 X/Y DPI 与快速切档 (`04:00`) / Onboard 1–5 CPI stages & quick switch | 原生 / Native | 原生 / Native |
+| 对称与非对称 LOD（首次切换自动预填 2/1） / Symmetric & asymmetric LOD | 原生 / Native | 原生 / Native |
+| 动态灵敏度、曲线模式、原生角度微调（-44..44） / Dynamic sensitivity, curve, angle | 原生 / Native | 原生 / Native |
+| 休眠（0–65535 s）、电量、充电状态 (`07:84`)、低电阈值 / Sleep, battery, charging | 原生 / Native | 原生 / Native |
+| 无线接收器 LED 灯效模式 (`07:90/10`) 与连接位图 (`00:B8`) / Receiver LED & link | 原生 / Native | 原生 / Native |
+| 双层按键映射读取与共享字段安全同层复制 / Dual-layer mapping read & safe copy | 原生 / Native | 原生 / Native |
+| 配置文件导入导出 (`.v3p`)、点击测试与主机回报测速 / Profiles & Raw Input timing | 主机 / Host | 主机 / Host |
+| 传感器帧率（全 14 张固件模式表识别 + 自定义提示）、Motion Sync / Sensor FPS & MS | — | 需要接口 / Hook |
+| CPI 降档、平滑处理、直线修正、禁止传感器休眠 / Downshift, smoothing, snapping | — | 需要接口 / Hook |
+
+## 边界说明 / Technical Notes
+
+- **实时传感器设置与模式切换**：高级传感器寄存器项（FPS、Motion Sync、降档、平滑、直线修正、禁止休眠）为当前模式实时写入。切换 DPI 档位、回报率、低电模式或传感器复位后，固件可能重新加载内置模式表并覆盖这些实时寄存器；本工具在同一次应用同时修改 DPI/回报率与传感器项时会自动分阶段刷新基线，但无法承诺跨休眠或跨模式永久保持。
+- **FPS 预设与实测含义**：完整识别固件 14 张运行期模式表组合（`14 02 02`、`25 01 01`、`28 01 01`、`28 02 01`）、出厂高帧（`14 01 01`）以及 20K / 13K 候选 / 动态预设；未收录组合显示「自定义配置」，不会留白。Raw Input 测速记录主机收到移动报告的到达间隔，不等同于传感器光学 FPS。
+- **BUSY 状态兼容**：配合 **v1.15.09** 固件，SPI 总线忙返回 `status=0x03 + 0xBB` 会自动退避重试，不再误判为原厂兼容模式。
+- **配置文件范围**：`.v3p` 仅保存已验证的板载/接收器设置，不含设备身份、按键映射或未公开原始数据；兼容 LF 与 CRLF 行尾。
+- **部分应用与草稿保护**：遇到首个失败或设备断开时停止后续写入并保留未确认的编辑草稿，不会静默清空；此前已确认写入的项目可能继续生效。
+- **休眠与接收器灯效**：休眠协议支持 0–65535 整秒（极端值行为以真机为准）；接收器 LED 支持 0–3 档，具体颜色与灯效表现以实机为准。
+
+## 编译与离线验收 / Build and Test
+
+需要 Windows PowerShell 与 **x64 TinyCC** 或 **MinGW-w64 GCC**：
+
+```powershell
+.\build.ps1
+.\build.ps1 -Compiler 'C:\Tools\TinyCC\tcc.exe'
+.\build.ps1 -Compiler gcc
+```
+
+脚本会自动运行 `check-settings.c` 与 `check-transport.c` 离线模拟单测、校验 AMD64 PE 架构，并运行中英文 `--selftest` 后生成 `ViperConfig.exe`。
+
+## 免责声明 / Disclaimer
+
+本项目为独立社区开源工具，与 Razer、PixArt 及 Endgame Gear 无任何隶属或背书关系。发布包仅含主机端工具与源码，不含厂商固件或升级器。修改板载配置请自担风险。
