@@ -1,0 +1,508 @@
+/* Verified read-before-write / read-after-write settings layer. */
+#include <string.h>
+#include "settings.h"
+
+typedef unsigned char Byte;
+int connectedPid(void);
+int command(int cls, int cmd, Byte *args, int len, Byte out[80]);
+int receiverCommand(int cls, int cmd, Byte *args, int len, Byte out[80]);
+
+static int be16(const Byte *p) { return (p[0] << 8) | p[1]; }
+
+static int stagesValid(const Byte t[38])
+{
+    int i, n = t[2];
+    if (t[0] != 1 || n < 1 || n > 5 || t[1] < 1 || t[1] > n) return 0;
+    for (i = 0; i < n; ++i) {
+        int o = 3 + 7 * i, x = be16(t + o + 1), y = be16(t + o + 3);
+        if (t[o] != i + 1 || x < 1 || x > 35000 || y < 1 || y > 35000) return 0;
+    }
+    return 1;
+}
+
+int readStages(Byte table[38])
+{
+    Byte req[80] = {1}, out[80];
+    if (!table || !command(4, 0x86, req, 80, out) || !stagesValid(out)) return 0;
+    memset(table, 0, 38);
+    memcpy(table, out, 3 + 7 * out[2]);
+    return 1;
+}
+
+/* Dev2 0x27929, then four identical profile templates at stride 0xF3.
+   Each slot's three factory words match. Only use the third factory word
+   when the device has no existing record for this slot. */
+int factoryStageCpi(int index)
+{
+    static const int words[] = {400, 800, 1600, 3200, 6400};
+    return (index >= 0 && index < 5) ? words[index] : 0;
+}
+
+int writeStages(Byte previous[38], Byte desired[38])
+{
+    Byte fresh[38], req[80] = {0}, out[80];
+    int i, size;
+    if (!previous || !desired || !stagesValid(desired) || !readStages(fresh)) return 0;
+    if (memcmp(previous, fresh, 38)) return 0;
+    for (i = 0; i < desired[2]; ++i) {
+        int expected = i < fresh[2] ? be16(fresh + 8 + 7 * i) : factoryStageCpi(i);
+        if (be16(desired + 8 + 7 * i) != expected) return 0;
+    }
+    size = 3 + 7 * desired[2];
+    if (!memcmp(fresh, desired, size)) return 1;
+    memcpy(req, desired, size);
+    if (!command(4, 6, req, 80, out) || !readStages(fresh)) return 0;
+    return !memcmp(fresh, desired, size);
+}
+
+int readActiveStage(int *stage)
+{
+    Byte a[1] = {0}, out[80];
+    if (!stage || !command(4, 0x80, a, 1, out) || out[0] < 1 || out[0] > 5) return 0;
+    *stage = out[0];
+    return 1;
+}
+
+int writeActiveStage(int stage)
+{
+    Byte a[1], out[80];
+    int cur;
+    if (stage < 1 || stage > 5) return 0;
+    if (!readActiveStage(&cur)) return 0;
+    if (cur == stage) return 1;
+    a[0] = (Byte)stage;
+    if (!command(4, 0x00, a, 1, out)) return 0;
+    return readActiveStage(&cur) && cur == stage;
+}
+
+int readCharging(int *charging)
+{
+    Byte a[2] = {0}, out[80];
+    if (!charging || !command(7, 0x84, a, 2, out)) return 0;
+    *charging = out[1] ? 1 : 0;
+    return 1;
+}
+
+int readReceiverConn(int *bitmap)
+{
+    Byte a[1] = {0}, out[80];
+    if (!bitmap || !receiverCommand(0, 0xb8, a, 1, out)) return 0;
+    *bitmap = out[0];
+    return 1;
+}
+
+int readMapping(int layer, Byte ids[8], Byte records[8][7])
+{
+    Byte args[80] = {0}, out[80], list[8], rows[8][7];
+    int i, j;
+    if (!ids || !records || (layer != 0 && layer != 1)) return 0;
+    if (!command(2, 0x84, args, 80, out) || out[0] != 8) return 0;
+    memcpy(list, out + 1, 8);
+    for (i = 0; i < 8; ++i) {
+        for (j = 0; j < i; ++j) if (list[i] == list[j]) return 0;
+        args[1] = list[i]; args[2] = (Byte)layer;
+        if (!command(2, 0x8c, args, 80, out) || out[0] != 0 || out[1] != list[i]) return 0;
+        memcpy(rows[i], out + 3, 7);
+    }
+    memcpy(ids, list, 8);
+    memcpy(records, rows, sizeof(rows));
+    return 1;
+}
+
+/* Copy an existing action within the current volatile mapping. Preserve the
+   shared selector byte and verify the other layer after writing. */
+int copyAssignment(int layer, int target, int source, const Byte *expected, const Byte *donor)
+{
+    Byte a[80] = {0}, dest[80], other[80], src[80], check[80];
+    if ((layer != 0 && layer != 1) || target == source || !expected || !donor) return 0;
+    a[1] = (Byte)source; a[2] = (Byte)layer;
+    if (!command(2, 0x8c, a, 80, src) || src[0] != 0 || src[1] != source || memcmp(src + 3, donor, 7)) return 0;
+    a[1] = (Byte)target; a[2] = (Byte)(1 - layer);
+    if (!command(2, 0x8c, a, 80, other) || other[0] != 0 || other[1] != target) return 0;
+    a[2] = (Byte)layer;
+    if (!command(2, 0x8c, a, 80, dest) || dest[0] != 0 || dest[1] != target || memcmp(dest + 3, expected, 7)) return 0;
+    if ((dest[2] != 0) != layer) return 0;
+    if (!memcmp(expected, donor, 7)) return 1;
+    a[2] = dest[2]; memcpy(a + 3, src + 3, 7);
+    if (!command(2, 0x0c, a, 80, check) || !command(2, 0x8c, a, 80, check) || memcmp(check, dest, 3) || memcmp(check + 3, donor, 7)) return 0;
+    a[2] = (Byte)(1 - layer);
+    return command(2, 0x8c, a, 80, check) && !memcmp(other, check, 10);
+}
+
+static int spi(int op, int bank, int reg, int val, int *outVal)
+{
+    Byte a[4] = {(Byte)op, (Byte)bank, (Byte)reg, (Byte)val}, out[80];
+    if (!command(11, 0x86, a, 4, out)) return 0;
+    if (out[0] != 0xaa || out[1] != bank || out[2] != reg) return 0;
+    if (outVal) *outVal = out[3];
+    return 1;
+}
+
+typedef struct { Byte bank, reg, mask; } Field;
+static const Field fpsFields[] = {{7, 0x42, 255}, {6, 0x53, 255}, {6, 0x62, 255}};
+static const Field syncField[] = {{13, 0x48, 1}};
+static const Field downFields[] = {{5, 0x44, 0x40}, {6, 0x6b, 0x3f}};
+static const Field smoothFields[] = {{12, 0x4d, 255}, {13, 0x4f, 0x82}};
+
+/* First 4 indices preserve existing profile indices.
+   Indices 4..7 match all 14 Dev2 runtime mode tables directly. */
+static const Byte fpsValues[FPS_PRESET_COUNT][3] = {
+    {0x11, 1, 1}, {0x1a, 1, 1}, {0x28, 3, 2}, {0x14, 1, 1},
+    {0x14, 2, 2}, {0x25, 1, 1}, {0x28, 1, 1}, {0x28, 2, 1}
+};
+static const Byte syncValues[][3] = {{0, 0, 0}, {1, 0, 0}};
+static const Byte downValues[][3] = {{0, 0x20, 0}, {0x40, 0x20, 0}, {0x40, 0x3f, 0}};
+static const Byte smoothValues[][3] = {{2, 0x80, 0}, {0x90, 0x80, 0}, {0x90, 0x82, 0}};
+
+typedef struct { const Field *fields; const Byte (*values)[3]; int n, m; } Preset;
+static const Preset presets[] = {
+    {fpsFields, fpsValues, 3, FPS_PRESET_COUNT}, {syncField, syncValues, 1, 2},
+    {downFields, downValues, 2, 3}, {smoothFields, smoothValues, 2, 3}
+};
+
+static int readFields(const Preset *p, int raw[3])
+{
+    int i;
+    for (i = 0; i < p->n; ++i)
+        if (!spi(2, p->fields[i].bank, p->fields[i].reg, 0, &raw[i])) return 0;
+    return 1;
+}
+
+static int presetIndex(const Preset *p, const int *raw)
+{
+    int i, k;
+    if (p->fields == syncField && (raw[0] & 0xfe) != 0xfc) return -1;
+    for (k = 0; k < p->m; ++k) {
+        for (i = 0; i < p->n; ++i)
+            if ((raw[i] & p->fields[i].mask) != p->values[k][i]) break;
+        if (i == p->n) return k;
+    }
+    return -1;
+}
+
+static int applyPreset(const Preset *p, int v)
+{
+    int raw[3], i, observed, desired;
+    if (v < 0 || v >= p->m || !readFields(p, raw)) return 0;
+    for (i = 0; i < p->n; ++i) {
+        const Field *f = &p->fields[i];
+        if (!spi(2, f->bank, f->reg, 0, &observed)) return 0;
+        /* The separate 0xCC special-state path has no confirmed on encoding. */
+        if (f == syncField && (observed & 0xfe) != 0xfc) return 0;
+        desired = (observed & ~f->mask) | p->values[v][i];
+        if (desired == observed) continue;
+        if (!spi(1, f->bank, f->reg, desired, &observed) ||
+            !spi(2, f->bank, f->reg, 0, &observed) || observed != desired) {
+            readFields(p, raw);
+            return 0;
+        }
+    }
+    return readFields(p, raw) && presetIndex(p, raw) == v;
+}
+
+static int readWirelessRate(int selector, int *result)
+{
+    static const int hz[] = {8000, 4000, 2000, 1000, 500, 250, 125};
+    Byte args[2] = {(Byte)selector, 0}, out[80];
+    int i, code;
+    if (!command(0, 0xc0, args, 2, out) || out[0] != selector) return 0;
+    code = out[1];
+    for (i = 0; i < 7 && code != (1 << i); ++i) {}
+    if (i == 7) return 0;
+    *result = hz[i];
+    return 1;
+}
+
+int readWirelessRateStored(int *rate)
+{
+    if (!rate || connectedPid() != 0xc1) return 0;
+    return readWirelessRate(1, rate);
+}
+
+static int polling(int write, int value, int *result)
+{
+    static const int hz[] = {8000, 4000, 2000, 1000, 500, 250, 125};
+    Byte args[2] = {0}, out[80];
+    int wireless = connectedPid() == 0xc1, i, code, stored;
+    if (!wireless && connectedPid() != 0xc0) return 0;
+    if (write) {
+        if (wireless) {
+            for (i = 0; i < 7 && hz[i] != value; ++i) {}
+            if (i == 7) return 0;
+            args[0] = 0; args[1] = (Byte)(1 << i);
+            if (!command(0, 0x40, args, 2, out)) return 0;
+            args[0] = 1;
+            if (!command(0, 0x40, args, 2, out)) return 0;
+        } else {
+            if (value != 125 && value != 500 && value != 1000) return 0;
+            args[0] = (Byte)(1000 / value);
+            if (!command(0, 5, args, 1, out)) return 0;
+        }
+    }
+    if (wireless) {
+        if (!readWirelessRate(0, result)) return 0;
+        if (write) {
+            if (*result != value) return 0;
+            if (!readWirelessRate(1, &stored) || stored != value) return 0;
+        }
+        return 1;
+    }
+    args[0] = 0;
+    if (!command(0, 0x85, args, 1, out)) return 0;
+    code = out[0];
+    if (code != 1 && code != 2 && code != 8) return 0;
+    *result = 1000 / code;
+    return !write || *result == value;
+}
+
+static int lodMode(Byte out[80])
+{
+    Byte a[4] = {0, 4, 0, 0};
+    return command(11, 0x8b, a, 4, out) && (out[2] == 4 || (out[2] == 1 && out[3] <= 2));
+}
+
+static int lodPair(Byte out[80])
+{
+    Byte a[11] = {0, 4};
+    return command(11, 0x85, a, 11, out) && out[3] <= 25 && out[4] <= 25;
+}
+
+static int readLod(int key, int *v)
+{
+    Byte out[80];
+    if (!lodMode(out)) return 0;
+    if (key == 1) {
+        *v = out[2] == 4 ? 3 : out[3];
+        return 1;
+    }
+    if (!lodPair(out) || out[3] <= out[4]) return 0;
+    *v = ((out[3] + 1) << 8) | (out[4] + 1);
+    return 1;
+}
+
+static int setLod(int key, int v)
+{
+    Byte a[4] = {0, 4, 1, 0}, out[80];
+    int lift = v >> 8, land = v & 255, actual;
+    if (key == 1 && (v < 0 || v > 2)) return 0;
+    if (key == 10 && (lift < 2 || lift > 26 || land < 1 || land >= lift)) return 0;
+    if (!lodMode(out)) return 0;
+    if (key == 1 && out[2] == 1 && out[3] == v) return 1;
+    if (key == 10 && out[2] == 4) {
+        if (!lodPair(out)) return 0;
+        if (out[3] == lift - 1 && out[4] == land - 1) return 1;
+    }
+    if (!command(11, 3, a, 3, out)) return 0;
+    a[2] = (Byte)(key == 1 ? 1 : 4); a[3] = (Byte)(key == 1 ? v : 0);
+    if (!command(11, 11, a, 4, out)) return 0;
+    if (key == 10) {
+        a[2] = (Byte)(lift - 1); a[3] = (Byte)(land - 1);
+        if (!command(11, 5, a, 4, out)) return 0;
+    }
+    if (key == 10 && (!lodMode(out) || out[2] != 4)) return 0;
+    return readLod(key, &actual) && actual == v;
+}
+
+/* Native angle and dynamic settings support current-state selector 0
+   and profile selector 1. A persistent write must agree with both. */
+static int sensorNative(int key, int selector, int *v)
+{
+    Byte a[3] = {0}, out[80];
+    int cmd = key == 6 ? 0x90 : key == 7 ? 0x94 : 0x91;
+    a[0] = (Byte)selector;
+    if (!command(11, cmd, a, key == 7 ? 3 : 2, out) || out[0] != selector) return 0;
+    if (key == 7) {
+        if (out[1] == 0) { *v = 0; return 1; }
+        int angle = out[2] < 128 ? out[2] : out[2] - 256;
+        if (out[1] != 1 || angle < -44 || angle > 44) return 0;
+        *v = angle;
+    } else {
+        if (out[1] > (key == 6 ? 1 : 3)) return 0;
+        *v = out[1];
+    }
+    return 1;
+}
+
+static int readReceiverLed(int *v)
+{
+    Byte a[1] = {0}, out[80];
+    if (!receiverCommand(7, 0x90, a, 1, out) || out[0] > 3) return 0;
+    *v = out[0];
+    return 1;
+}
+
+static int writeReceiverLed(int v)
+{
+    Byte a[1], out[80];
+    int cur;
+    if (v < 0 || v > 3 || !readReceiverLed(&cur)) return 0;
+    if (cur == v) return 1;
+    a[0] = (Byte)v;
+    if (!receiverCommand(7, 0x10, a, 1, out)) return 0;
+    return readReceiverLed(&cur) && cur == v;
+}
+
+int readSetting(int key, int *v)
+{
+    Byte a[2] = {0}, out[80];
+    int raw[3];
+    if (!v) return 0;
+    if (key == 14) return readReceiverLed(v);
+    if (key == 12 || key == 13) {
+        int val;
+        if (!spi(2, 0, key == 12 ? 0x56 : 0x40, 0, &val)) return 0;
+        *v = key == 13 ? ((val >> 7) & 1) : (val == 0 ? 0 : val == 13 ? 1 : -1);
+        return 1;
+    }
+    if (key == 0) return polling(0, 0, v);
+    if (key == 1 || key == 10) return readLod(key, v);
+    if (key >= 2 && key <= 5) {
+        const Preset *p = &presets[key - 2];
+        if (!readFields(p, raw)) return 0;
+        *v = presetIndex(p, raw);
+        return 1;
+    }
+    if (key == 6 || key == 7 || key == 11) return sensorNative(key, 0, v);
+    if (key != 8 && key != 9) return 0;
+    if (!command(7, key == 8 ? 0x83 : 0x81, a, key == 8 ? 2 : 1, out)) return 0;
+    *v = key == 8 ? be16(out) : (out[0] * 100 + 127) / 255;
+    return 1;
+}
+
+int writeSetting(int key, int v)
+{
+    Byte a[3] = {0}, out[80];
+    int old, stored, actual;
+    if (key == 14) return writeReceiverLed(v);
+    if (key == 12 || key == 13) {
+        int cur, next, check, reg = key == 12 ? 0x56 : 0x40;
+        if ((v != 0 && v != 1) || !spi(2, 0, reg, 0, &cur)) return 0;
+        if (key == 12 && cur != 0 && cur != 13) return 0;
+        next = key == 12 ? (v ? 13 : 0) : ((cur & 127) | (v << 7));
+        return (next == cur || spi(1, 0, reg, next, &check)) &&
+               spi(2, 0, reg, 0, &check) && check == next;
+    }
+    if (key == 1 || key == 10) return setLod(key, v);
+    if (key >= 2 && key <= 5) return applyPreset(&presets[key - 2], v);
+    if (!readSetting(key, &old)) return 0;
+    if (key == 6 || key == 7 || key == 11) {
+        if ((key == 6 && (v < 0 || v > 1)) || (key == 7 && (v < -44 || v > 44)) ||
+            (key == 11 && (v < 0 || v > 3))) return 0;
+        if (!sensorNative(key, 1, &stored)) return 0;
+        if (old == v && stored == v) return 1;
+        a[0] = 1; a[1] = (Byte)(key == 7 ? (v != 0) : v); a[2] = (Byte)v;
+        if (!command(11, key == 6 ? 0x10 : key == 7 ? 0x14 : 0x11, a, key == 7 ? 3 : 2, out)) return 0;
+        return sensorNative(key, 1, &stored) && stored == v &&
+               sensorNative(key, 0, &actual) && actual == v;
+    }
+    if (key == 0) {
+        if (connectedPid() == 0xc1) {
+            if (old == v && readWirelessRate(1, &stored) && stored == v) return 1;
+            return polling(1, v, &actual);
+        }
+        if (old == v) return 1;
+        return polling(1, v, &actual);
+    }
+    if (key == 8 && (v < 0 || v > SLEEP_MAX_SECONDS)) return 0;
+    if (key == 9 && (v < 5 || v > 100)) return 0;
+    if (old == v) return 1;
+    if (key == 8) { a[0] = (Byte)(v >> 8); a[1] = (Byte)v; }
+    else if (key == 9) a[0] = (Byte)((v * 255 + 50) / 100);
+    else return 0;
+    if (!command(7, key == 8 ? 3 : 1, a, key == 8 ? 2 : 1, out)) return 0;
+    return readSetting(key, &actual) && actual == v;
+}
+
+static int validCurveFloat(float v)
+{
+    return (v == v) && v >= 0.10f && v <= 5.00f;
+}
+
+static int curveThresholdSelector(int selector, int mode, int *v)
+{
+    Byte a[3], out[80];
+    if (mode < 0 || mode > 3 || !v) return 0;
+    a[0] = (Byte)selector; a[1] = (Byte)mode; a[2] = 0;
+    if (!command(11, 0x92, a, 3, out) || out[0] != (Byte)selector ||
+        out[1] != (Byte)mode || out[2] > CURVE_MAX_THRESHOLD) return 0;
+    *v = out[2];
+    return 1;
+}
+
+int readCurveThreshold(int mode, int *v)
+{
+    return curveThresholdSelector(0, mode, v);
+}
+
+int writeCurveThreshold(int mode, int v)
+{
+    Byte a[3], out[80];
+    int cur, stored;
+    if (mode < 0 || mode > 3 || v < 0 || v > CURVE_MAX_THRESHOLD) return 0;
+    if (!curveThresholdSelector(0, mode, &cur) || !curveThresholdSelector(1, mode, &stored)) return 0;
+    if (cur == v && stored == v) return 1;
+    a[0] = 1; a[1] = (Byte)mode; a[2] = (Byte)v;
+    if (!command(11, 0x12, a, 3, out)) return 0;
+    a[0] = 0; a[1] = (Byte)mode; a[2] = (Byte)v;
+    if (!command(11, 0x12, a, 3, out)) return 0;
+    return curveThresholdSelector(1, mode, &stored) && stored == v &&
+           curveThresholdSelector(0, mode, &cur) && cur == v;
+}
+
+int readCustomCurve(float pts[CURVE_POINTS])
+{
+    Byte a[69], out[80];
+    int start, chunk, i;
+    if (!pts) return 0;
+    for (start = 0; start < CURVE_POINTS; start += 16) {
+        chunk = CURVE_POINTS - start;
+        if (chunk > 16) chunk = 16;
+        memset(a, 0, sizeof a);
+        a[0] = 0; a[1] = 3; a[2] = CURVE_POINTS; a[3] = (Byte)start; a[4] = (Byte)chunk;
+        if (!command(11, 0x93, a, 5 + chunk * 4, out)) return 0;
+        if (out[1] != 3 || out[3] != (Byte)start || out[4] != (Byte)chunk) return 0;
+        for (i = 0; i < chunk; i++) {
+            float fv;
+            memcpy(&fv, out + 5 + i * 4, 4);
+            if (!validCurveFloat(fv)) return 0;
+            pts[start + i] = fv;
+        }
+    }
+    return 1;
+}
+
+static int restoreCurveMode(int prevMode)
+{
+    Byte a[2], out[80];
+    int actual = -1;
+    if (prevMode == 3) return 1;
+    a[0] = 0; a[1] = (Byte)prevMode;
+    if (!command(11, 0x11, a, 2, out)) return 0;
+    return sensorNative(11, 0, &actual) && actual == prevMode;
+}
+
+int writeCustomCurve(const float pts[CURVE_POINTS])
+{
+    Byte a[69], out[80];
+    float verify[CURVE_POINTS];
+    int start, chunk, i, prevMode = -1, ok = 0;
+    if (!pts) return 0;
+    for (i = 0; i < CURVE_POINTS; i++) {
+        if (!validCurveFloat(pts[i])) return 0;
+    }
+    if (!sensorNative(11, 0, &prevMode) || prevMode < 0 || prevMode > 3) return 0;
+    a[0] = 0; a[1] = 3;
+    if (!command(11, 0x11, a, 2, out)) goto cleanup;
+    for (start = 0; start < CURVE_POINTS; start += 16) {
+        chunk = CURVE_POINTS - start;
+        if (chunk > 16) chunk = 16;
+        a[0] = 1; a[1] = 3; a[2] = CURVE_POINTS; a[3] = (Byte)start; a[4] = (Byte)chunk;
+        for (i = 0; i < chunk; i++) memcpy(a + 5 + i * 4, &pts[start + i], 4);
+        if (!command(11, 0x13, a, 5 + chunk * 4, out)) goto cleanup;
+    }
+    if (!readCustomCurve(verify) || memcmp(verify, pts, CURVE_POINTS * sizeof(float)) != 0) goto cleanup;
+    ok = 1;
+cleanup:
+    if (!restoreCurveMode(prevMode)) return 0;
+    return ok;
+}
