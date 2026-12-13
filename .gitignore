@@ -1,0 +1,9 @@
+*.exe
+*.o
+*.obj
+*.zip
+*.v3p
+*.tmp
+build/
+work/
+backup-*/
