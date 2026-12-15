@@ -47,6 +47,7 @@ static int selectValue(int k, int v, int display) {
         return 1;
     }
     if (k == 2 && (v < 0 || v >= FPS_PRESET_COUNT)) return 0;
+    if (k == 5 && (v < 0 || v >= LANDING_PRESET_COUNT)) return 0;
     count = (int)SendMessageW(ui(id), CB_GETCOUNT, 0, 0);
     for (i = 0; i < count; i++)
         if ((k ? i : (int)SendMessageW(ui(id), CB_GETITEMDATA, i, 0)) == v) {
@@ -79,18 +80,19 @@ static int hexNibble(char c) {
     return -1;
 }
 
-static int parseProfileFile(const wchar_t *path, int *outCount, int *outActive,
+static int parseProfileFile(const wchar_t *path, int *outVer, int *outCount, int *outActive,
                             int axes[5][2], int seen[KEYS], int values[KEYS],
                             int thSeen[4], int thVals[4],
                             int *curve250Seen, float curve250[CURVE_POINTS],
                             int *nodesSeen, int curveNodes100[5]) {
     FILE *f = _wfopen(path, L"rb");
     char line[96];
-    int i, j, v, count = 0, active = 0, valid = 1;
+    int i, j, v, ver = 0, count = 0, active = 0, valid = 1;
     int gotTh[4] = {0}, gotCurve250 = 0, gotNodes = 0;
     size_t len;
     memset(seen, 0, KEYS * sizeof(int));
     memset(values, 0, KEYS * sizeof(int));
+    if (outVer) *outVer = 0;
     if (thSeen) memset(thSeen, 0, 4 * sizeof(int));
     if (thVals) memset(thVals, 0, 4 * sizeof(int));
     if (curve250Seen) *curve250Seen = 0;
@@ -99,7 +101,9 @@ static int parseProfileFile(const wchar_t *path, int *outCount, int *outActive,
     if (!fgets(line, sizeof line, f)) { fclose(f); return 0; }
     len = strlen(line);
     while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = 0;
-    if (strcmp(line, "ViperProfile 1") != 0 || fscanf(f, "Stages %d %d", &count, &active) != 2) {
+    if (strcmp(line, "ViperProfile 1") == 0) ver = 1;
+    else if (strcmp(line, "ViperProfile 2") == 0) ver = 2;
+    if (!ver || fscanf(f, "Stages %d %d", &count, &active) != 2) {
         fclose(f); return 0;
     }
     if (count < 0 || count > 5 || (count && (active < 1 || active > count)) || (!count && active)) valid = 0;
@@ -117,6 +121,9 @@ static int parseProfileFile(const wchar_t *path, int *outCount, int *outActive,
         }
         if (strcmp(word, "Setting") == 0) {
             if (fscanf(f, "%d %d", &i, &v) != 2 || i < 0 || i >= KEYS || seen[i]) {
+                valid = 0; break;
+            }
+            if (ver == 1 && (i >= 15 || (i == 4 && (v < 0 || v > 2)) || (i == 5 && (v < 0 || v > 2)))) {
                 valid = 0; break;
             }
             seen[i] = 1; values[i] = v;
@@ -168,6 +175,7 @@ static int parseProfileFile(const wchar_t *path, int *outCount, int *outActive,
     if (ferror(f)) valid = 0;
     fclose(f);
     if (!valid) return 0;
+    if (outVer) *outVer = ver;
     *outCount = count; *outActive = active;
     return 1;
 }
@@ -178,7 +186,7 @@ static int exportProfileToFile(const wchar_t *path) {
     char buf[8192];
     int pos = 0, i, attempt, ok = 0;
     int expCount, expActive, expSeen[KEYS] = {0}, expVals[KEYS] = {0};
-    int chkCount, chkActive, chkAxes[5][2], chkSeen[KEYS], chkVals[KEYS];
+    int chkVer = 0, chkCount, chkActive, chkAxes[5][2], chkSeen[KEYS], chkVals[KEYS];
     int expThSeen[4] = {0}, expThVals[4] = {0}, chkThSeen[4], chkThVals[4];
     int expCurve250Seen = 0, chkCurve250Seen = 0, chkNodesSeen = 0, chkNodes[5] = {0};
     float expCurve250[CURVE_POINTS], chkCurve250[CURVE_POINTS];
@@ -199,7 +207,7 @@ static int exportProfileToFile(const wchar_t *path) {
 
     expCount = state.stagesOK ? snap.desiredTable[2] : 0;
     expActive = state.stagesOK ? snap.desiredTable[1] : 0;
-    pos += _snprintf(buf + pos, sizeof(buf) - pos, "ViperProfile 1\nStages %d %d\n", expCount, expActive);
+    pos += _snprintf(buf + pos, sizeof(buf) - pos, "ViperProfile 2\nStages %d %d\n", expCount, expActive);
     if (pos <= 0 || pos >= (int)sizeof(buf)) return 0;
     if (state.stagesOK) {
         for (i = 0; i < expCount; i++) {
@@ -260,10 +268,10 @@ static int exportProfileToFile(const wchar_t *path) {
     CloseHandle(h);
 
     if (ok) {
-        ok = parseProfileFile(tmp, &chkCount, &chkActive, chkAxes, chkSeen, chkVals,
+        ok = parseProfileFile(tmp, &chkVer, &chkCount, &chkActive, chkAxes, chkSeen, chkVals,
                               chkThSeen, chkThVals, &chkCurve250Seen, chkCurve250,
                               &chkNodesSeen, chkNodes) &&
-             chkCount == expCount && chkActive == expActive;
+             chkVer == 2 && chkCount == expCount && chkActive == expActive;
         for (i = 0; ok && i < expCount; i++) {
             if (chkAxes[i][0] != stageValue(snap.desiredTable, i, 0) ||
                 chkAxes[i][1] != stageValue(snap.desiredTable, i, 1)) ok = 0;
@@ -284,11 +292,25 @@ static int exportProfileToFile(const wchar_t *path) {
 }
 
 static int importProfileFromFile(const wchar_t *path, int *outSkippedHook, int *outSkippedOptional) {
-    int i, count, active, axes[5][2], seen[KEYS], values[KEYS], skippedHook = 0, skippedOpt = 0;
+    int i, ver = 0, count, active, axes[5][2], seen[KEYS], values[KEYS], skippedHook = 0, skippedOpt = 0;
     int thSeen[4], thVals[4], curve250Seen = 0, nodesSeen = 0, curveNodes100[5];
     float curve250[CURVE_POINTS];
-    if (!parseProfileFile(path, &count, &active, axes, seen, values, thSeen, thVals,
+    if (!parseProfileFile(path, &ver, &count, &active, axes, seen, values, thSeen, thVals,
                           &curve250Seen, curve250, &nodesSeen, curveNodes100)) return 0;
+    /* Translate legacy ViperProfile 1 (v1.15.09) combined CPI downshift / smoothing indices
+       to equivalent separated Landing smooth (key 5), Rest deadzone (key 15), and High-DPI smooth (key 16).
+       v1 rejects keys 15/16 and Setting 5 > 2 during parse, so migration is strictly version-gated. */
+    if (ver == 1) {
+        if (seen[4] && values[4] == 2) {
+            values[4] = 1;
+            seen[15] = 1; values[15] = 2;
+        }
+        if (seen[5]) {
+            if (values[5] == 0) { seen[16] = 1; values[16] = 1; }
+            else if (values[5] == 1) { values[5] = 2; seen[16] = 1; values[16] = 1; }
+            else if (values[5] == 2) { values[5] = 2; seen[16] = 1; values[16] = 3; }
+        }
+    }
     for (i = 0; i < KEYS; i++) if (seen[i] && needsSensorHook(i) && state.hook != 1) {
         seen[i] = 0; skippedHook = 1;
     }

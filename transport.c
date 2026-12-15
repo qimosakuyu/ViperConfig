@@ -292,6 +292,12 @@ static int mouseResponds(HANDLE h) {
            exchange(h, MOUSE_TX, 0, 0x87, zeros, 4, NULL);
 }
 
+static int receiverResponds(HANDLE h) {
+    BYTE zeros[4] = {0};
+    return exchange(h, RECEIVER_TX, 0, 0x87, zeros, 4, NULL) ||
+           exchange(h, RECEIVER_TX, 0, 0x81, zeros, 2, NULL);
+}
+
 int bindDevice(int index) {
     HANDLE h;
     int pid, result = 0;
@@ -301,7 +307,7 @@ int bindDevice(int index) {
     h = openFeature(devicePaths[index]);
     if (h == INVALID_HANDLE_VALUE) goto done;
     pid = compatible(h);
-    if (pid && mouseResponds(h)) {
+    if (pid && (mouseResponds(h) || (pid == 0xc1 && receiverResponds(h)))) {
         active = h;
         activePid = pid;
         result = 1;
@@ -344,12 +350,18 @@ int receiverCommand(int cls, int cmd, unsigned char *args, int len, unsigned cha
 static int version(int isReceiver, BYTE *out) {
     BYTE zeros[4] = {0};
     int txid = isReceiver ? RECEIVER_TX : MOUSE_TX;
-    int ok;
+    int ok = 0;
     enterTransport();
     if (out) memset(out, 0, ARG_BYTES);
-    ok = (!isReceiver || activePid == 0xc1) &&
-         (exchange(active, txid, 0, 0x87, zeros, 4, out) ||
-          exchange(active, txid, 0, 0x81, zeros, 2, out));
+    if (!isReceiver || activePid == 0xc1) {
+        if (exchange(active, txid, 0, 0x87, zeros, 4, out)) {
+            if (out) out[79] = 1;
+            ok = 1;
+        } else if (exchange(active, txid, 0, 0x81, zeros, 2, out)) {
+            if (out) { out[2] = 0; out[79] = 0; }
+            ok = 1;
+        }
+    }
     LeaveCriticalSection(&guard);
     return ok;
 }

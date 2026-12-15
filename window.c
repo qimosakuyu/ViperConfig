@@ -41,14 +41,15 @@ static void rebuild(void) {
 
 static void fakeDevice(void) {
     int k;
-    int demoValues[KEYS] = {1000, 1, 4, 0, 0, 1, 0, 0, 300, 10, 0x0603, 0, 0, 1, 1};
+    int demoValues[KEYS] = {1000, 1, 4, 0, 1, 0, 0, 0, 300, 10, 0x0603, 0, 0, 1, 1, 1, 0};
     unsigned char sample[] = {1, 15, 9};
-    memcpy(state.fw, sample, 3);
-    state.battery = 100; state.charge = 1; state.rxConn = 1;
+    memcpy(state.fw, sample, 3); state.fw[79] = 1;
+    state.battery = 100; state.charge = 1; state.rxConn = 1; state.rxSlots = 1;
     for (k = 0; k < 4; k++) { state.threshOK[k] = 1; state.thresh[k] = k == 2 ? 10 : 0; }
     state.customCurveOK = 1;
     for (k = 0; k < CURVE_POINTS; k++) state.customCurve[k] = 1.0f;
-    state.rxOK = 1; state.rx[0] = 1; state.rx[1] = 14; state.rx[2] = 0;
+    state.rxOK = 1; state.rx[0] = 1; state.rx[1] = 14; state.rx[2] = 0; state.rx[79] = 1;
+    state.rxSlotVerOK = 1; state.rxSlotVer[0] = 1; state.rxSlotVer[1] = 15; state.rxSlotVer[2] = 9;
     state.pid = 0xc1; state.hook = 1; state.stagesOK = state.fwOK = online = 1;
     state.activeStage = 2; state.activeStageOK = 1;
     state.rateStored = 1000; state.rateStoredOK = 1;
@@ -85,7 +86,57 @@ static const wchar_t *connectionStatus(int wirelessNoReply) {
     return tr(L"Waiting for device. Reconnect or refresh.", L"等待设备。可重新连接或刷新。");
 }
 
+static void retainDormantSensorDrafts(const Job *doneJob) {
+    SavedDraft prev = savedDraft;
+    int i, any = 0;
+    if (!prev.active || !doneJob || wcscmp(prev.devicePath, selectedPath) != 0) {
+        savedDraft.active = 0;
+        return;
+    }
+    memset(&savedDraft, 0, sizeof savedDraft);
+    lstrcpynW(savedDraft.devicePath, selectedPath, 512);
+    if (prev.hasStageDraft && !doneJob->before.stagesOK) {
+        savedDraft.hasStageDraft = 1;
+        savedDraft.keepActive = prev.keepActive;
+        savedDraft.keepCount = prev.keepCount;
+        savedDraft.keepActiveDirty = prev.keepActiveDirty;
+        memcpy(savedDraft.keepStageDirty, prev.keepStageDirty, sizeof savedDraft.keepStageDirty);
+        memcpy(savedDraft.stageEdits, prev.stageEdits, sizeof savedDraft.stageEdits);
+        any = 1;
+    }
+    for (i = 0; i < KEYS; i++) {
+        if (prev.keepMarks[i] && needsSensorHook(i) &&
+            (doneJob->before.hook != 1 || !doneJob->before.valid[i])) {
+            savedDraft.keepMarks[i] = 1;
+            savedDraft.keyVal[i] = prev.keyVal[i];
+            any = 1;
+        }
+    }
+    for (i = 0; i < 4; i++) {
+        if (prev.keepThreshDirty[i] && !doneJob->before.threshOK[i]) {
+            savedDraft.keepThreshDirty[i] = 1;
+            savedDraft.keepThresh[i] = prev.keepThresh[i];
+            any = 1;
+        }
+    }
+    if (prev.hasCurveDraft && !doneJob->before.customCurveOK) {
+        savedDraft.hasCurveDraft = 1;
+        memcpy(savedDraft.keepCurve, prev.keepCurve, sizeof savedDraft.keepCurve);
+        any = 1;
+    }
+    if (prev.hasMapDraft && (!doneJob->before.mapOK[0] || !doneJob->before.mapOK[1])) {
+        savedDraft.hasMapDraft = 1;
+        savedDraft.keepMapLayer = prev.keepMapLayer;
+        savedDraft.keepMapTargetId = prev.keepMapTargetId;
+        savedDraft.keepMapDonorId = prev.keepMapDonorId;
+        any = 1;
+    }
+    savedDraft.active = any;
+}
+
 static void captureUnconfirmedDraft(const Job *doneJob) {
+    SavedDraft prev = savedDraft;
+    int keepPrev = prev.active && wcscmp(prev.devicePath, selectedPath) == 0;
     int i, any = 0;
     int editIDs[5] = {207, 208, 209, 210, 211};
     memset(&savedDraft, 0, sizeof savedDraft);
@@ -102,14 +153,24 @@ static void captureUnconfirmedDraft(const Job *doneJob) {
             GetWindowTextW(ui(430 + i), savedDraft.stageEdits[5 + i], 32);
         }
         any = 1;
+    } else if (keepPrev && prev.hasStageDraft && !doneJob->before.stagesOK) {
+        savedDraft.hasStageDraft = 1;
+        savedDraft.keepActive = prev.keepActive;
+        savedDraft.keepCount = prev.keepCount;
+        savedDraft.keepActiveDirty = prev.keepActiveDirty;
+        memcpy(savedDraft.keepStageDirty, prev.keepStageDirty, sizeof savedDraft.keepStageDirty);
+        memcpy(savedDraft.stageEdits, prev.stageEdits, sizeof savedDraft.stageEdits);
+        any = 1;
     }
     for (i = 0; i < 5; i++) GetWindowTextW(ui(editIDs[i]), savedDraft.editText[i], 32);
     for (i = 0; i < KEYS; i++) {
-        int driftedSensor = doneJob->modeChanged && needsSensorHook(i) && doneJob->hasTarget[i] &&
-                            (!state.valid[i] || state.value[i] != doneJob->wantTarget[i]);
-        if ((marks[i] && !doneJob->succeeded[i]) || driftedSensor) {
+        int driftedSensor = doneJob->before.hook == 1 && doneJob->modeChanged && needsSensorHook(i) &&
+                            doneJob->hasTarget[i] &&
+                            (state.hook != 1 || !state.valid[i] || state.value[i] != doneJob->wantTarget[i]);
+        int activeMark = marks[i] && (i != 10 || choice(201) == 3);
+        if ((activeMark && !doneJob->succeeded[i]) || driftedSensor) {
             savedDraft.keepMarks[i] = 1;
-            if (driftedSensor && !marks[i]) {
+            if (driftedSensor && !activeMark) {
                 savedDraft.keyVal[i] = doneJob->wantTarget[i];
             } else if (i == 0) {
                 int sel = choice(200);
@@ -118,6 +179,11 @@ static void captureUnconfirmedDraft(const Job *doneJob) {
                 savedDraft.keyVal[i] = choice(keyToId(i));
             }
             any = 1;
+        } else if (keepPrev && prev.keepMarks[i] && needsSensorHook(i) &&
+                   (doneJob->before.hook != 1 || !doneJob->before.valid[i])) {
+            savedDraft.keepMarks[i] = 1;
+            savedDraft.keyVal[i] = prev.keyVal[i];
+            any = 1;
         }
     }
     for (i = 0; i < 4; i++) {
@@ -125,11 +191,19 @@ static void captureUnconfirmedDraft(const Job *doneJob) {
             savedDraft.keepThreshDirty[i] = 1;
             savedDraft.keepThresh[i] = pendingThresh[i];
             any = 1;
+        } else if (keepPrev && prev.keepThreshDirty[i] && !doneJob->before.threshOK[i]) {
+            savedDraft.keepThreshDirty[i] = 1;
+            savedDraft.keepThresh[i] = prev.keepThresh[i];
+            any = 1;
         }
     }
     if (curveDirty && !doneJob->curveSucceeded) {
         savedDraft.hasCurveDraft = 1;
         memcpy(savedDraft.keepCurve, pendingCurve, sizeof pendingCurve);
+        any = 1;
+    } else if (keepPrev && prev.hasCurveDraft && !doneJob->before.customCurveOK) {
+        savedDraft.hasCurveDraft = 1;
+        memcpy(savedDraft.keepCurve, prev.keepCurve, sizeof savedDraft.keepCurve);
         any = 1;
     }
     if (doneJob->copyMap && !doneJob->mapSucceeded) {
@@ -139,8 +213,39 @@ static void captureUnconfirmedDraft(const Job *doneJob) {
         savedDraft.keepMapTargetId = doneJob->before.ids[l][doneJob->targetRow];
         savedDraft.keepMapDonorId = doneJob->before.ids[l][doneJob->sourceRow];
         any = 1;
+    } else if (keepPrev && prev.hasMapDraft && (!doneJob->before.mapOK[0] || !doneJob->before.mapOK[1])) {
+        savedDraft.hasMapDraft = 1;
+        savedDraft.keepMapLayer = prev.keepMapLayer;
+        savedDraft.keepMapTargetId = prev.keepMapTargetId;
+        savedDraft.keepMapDonorId = prev.keepMapDonorId;
+        any = 1;
     }
     savedDraft.active = any;
+}
+
+static void restoreMapDraftOnly(void) {
+    int l, tRow = -1, dRow = -1, j;
+    if (!savedDraft.active || !savedDraft.hasMapDraft ||
+        wcscmp(savedDraft.devicePath, selectedPath) != 0) return;
+    l = savedDraft.keepMapLayer;
+    if (l < 0 || l > 1 || !state.mapOK[0] || !state.mapOK[1]) return;
+    rendering = 1;
+    choose(510, l);
+    maps();
+    for (j = 0; j < 8; j++) {
+        if (state.ids[l][j] == savedDraft.keepMapTargetId) tRow = j;
+        if (state.ids[l][j] == savedDraft.keepMapDonorId) dRow = j;
+    }
+    if (tRow >= 0 && dRow >= 0 && tRow != dRow) {
+        SendMessageW(ui(511), LB_SETCURSEL, tRow, 0);
+        choose(513, dRow);
+        mapLayer = l;
+        mapTarget = tRow;
+        mapDonor = dRow;
+        mapDirty = 1;
+    }
+    rendering = 0;
+    inputsChanged();
 }
 
 static void restoreSavedDraftIfMatching(void) {
@@ -164,9 +269,14 @@ static void restoreSavedDraftIfMatching(void) {
     }
     for (i = 0; i < KEYS; i++) {
         if (!savedDraft.keepMarks[i]) continue;
+        /* Keep unavailable sensor-hook drafts dormant in savedDraft; do not mark or apply them. */
+        if (needsSensorHook(i) && (state.hook != 1 || !state.valid[i])) continue;
         marks[i] = 1;
         if (i == 7 || i == 8 || i == 9) SetWindowTextW(ui(keyToId(i)), savedDraft.editText[i - 7]);
-        else if (i == 10) { SetWindowTextW(ui(210), savedDraft.editText[3]); SetWindowTextW(ui(211), savedDraft.editText[4]); }
+        else if (i == 10) {
+            choose(201, 3); marks[1] = 1;
+            SetWindowTextW(ui(210), savedDraft.editText[3]); SetWindowTextW(ui(211), savedDraft.editText[4]);
+        }
         else if (i == 0) {
             if (savedDraft.keyVal[0] > 0) selectValue(0, savedDraft.keyVal[0], 1);
         } else if (savedDraft.keyVal[i] >= 0) {
@@ -177,7 +287,7 @@ static void restoreSavedDraftIfMatching(void) {
         int l = savedDraft.keepMapLayer, tRow = -1, dRow = -1, j;
         choose(510, l);
         maps();
-        if (state.mapOK[l]) {
+        if (state.mapOK[0] && state.mapOK[1]) {
             for (j = 0; j < 8; j++) {
                 if (state.ids[l][j] == savedDraft.keepMapTargetId) tRow = j;
                 if (state.ids[l][j] == savedDraft.keepMapDonorId) dRow = j;
@@ -231,6 +341,96 @@ static void syncRatePersistState(const Job *doneJob, int sameDevice) {
     }
 }
 
+static int verifyFinalApplySnapshot(Job *doneJob) {
+    int k, m, mismatch = 0;
+    if (!state.fwOK) {
+        /* Device disconnected before final readback: treat all submitted items as unconfirmed. */
+        doneJob->stagesSucceeded = 0;
+        for (k = 0; k < KEYS; k++) doneJob->succeeded[k] = 0;
+        for (m = 0; m < 4; m++) doneJob->threshSucceeded[m] = 0;
+        doneJob->curveSucceeded = 0;
+        doneJob->mapSucceeded = 0;
+        doneJob->applied = 0;
+        return 0;
+    }
+    if (doneJob->stagesChanged && doneJob->stagesSucceeded) {
+        int ok = state.stagesOK;
+        if (ok) {
+            if (doneJob->activeOnly)
+                ok = (state.activeStageOK && state.activeStage == doneJob->desiredTable[1]);
+            else
+                ok = (state.table[2] == doneJob->desiredTable[2] &&
+                      currentActiveStage(&state) == doneJob->desiredTable[1] &&
+                      memcmp(state.table + 3, doneJob->desiredTable + 3, 7 * doneJob->desiredTable[2]) == 0);
+        }
+        if (!ok) {
+            doneJob->stagesSucceeded = 0;
+            if (doneJob->applied > 0) doneJob->applied--;
+            mismatch = 1;
+        }
+    }
+    for (k = 0; k < KEYS; k++) {
+        if (doneJob->changed[k] && doneJob->succeeded[k]) {
+            int ok = state.valid[k] && state.value[k] == doneJob->desired[k];
+            if (k == 0 && state.pid == 0xc1 &&
+                (!state.rateStoredOK || state.rateStored != doneJob->desired[0]))
+                ok = 0;
+            if (k == 10 && (!state.valid[1] || state.value[1] != 3))
+                ok = 0;
+            if (!ok) {
+                doneJob->succeeded[k] = 0;
+                if (doneJob->applied > 0) doneJob->applied--;
+                mismatch = 1;
+            }
+        }
+        if (doneJob->before.hook == 1 && doneJob->modeChanged && needsSensorHook(k) && doneJob->hasTarget[k]) {
+            if (state.hook != 1 || !state.valid[k] || state.value[k] != doneJob->wantTarget[k])
+                mismatch = 1;
+        }
+    }
+    for (m = 0; m < 4; m++) {
+        if (doneJob->threshChanged[m] && doneJob->threshSucceeded[m]) {
+            if (!state.threshOK[m] || state.thresh[m] != doneJob->desiredThresh[m]) {
+                doneJob->threshSucceeded[m] = 0;
+                if (doneJob->applied > 0) doneJob->applied--;
+                mismatch = 1;
+            }
+        }
+    }
+    if (doneJob->curveChanged && doneJob->curveSucceeded) {
+        if (!state.customCurveOK || memcmp(state.customCurve, doneJob->desiredCurve, sizeof state.customCurve) != 0) {
+            doneJob->curveSucceeded = 0;
+            if (doneJob->applied > 0) doneJob->applied--;
+            mismatch = 1;
+        }
+    }
+    if (doneJob->copyMap && doneJob->mapSucceeded) {
+        int l = doneJob->layer, other = 1 - l, ok = 0;
+        if (l >= 0 && l <= 1 && state.mapOK[0] && state.mapOK[1] &&
+            doneJob->targetRow >= 0 && doneJob->targetRow < 8 &&
+            doneJob->sourceRow >= 0 && doneJob->sourceRow < 8) {
+            unsigned char tid = doneJob->before.ids[l][doneJob->targetRow];
+            int curT = -1, curO = -1, prevO = -1, j;
+            for (j = 0; j < 8; j++) {
+                if (state.ids[l][j] == tid) curT = j;
+                if (state.ids[other][j] == tid) curO = j;
+                if (doneJob->before.ids[other][j] == tid) prevO = j;
+            }
+            if (curT >= 0 && curO >= 0 && prevO >= 0 &&
+                memcmp(state.records[l][curT], doneJob->before.records[l][doneJob->sourceRow], 7) == 0 &&
+                memcmp(state.records[other][curO], doneJob->before.records[other][prevO], 7) == 0) {
+                ok = 1;
+            }
+        }
+        if (!ok) {
+            doneJob->mapSucceeded = 0;
+            if (doneJob->applied > 0) doneJob->applied--;
+            mismatch = 1;
+        }
+    }
+    return !mismatch;
+}
+
 static void done(void) {
     wchar_t msg[192], prevPath[512];
     enum Action action = job.action;
@@ -246,30 +446,46 @@ static void done(void) {
     }
     sameDevice = (prevPath[0] && wcscmp(prevPath, selectedPath) == 0);
     state = job.after; online = state.fwOK;
-    syncRatePersistState(&job, action == APPLY_CONFIG || sameDevice);
     if (action == MAPPING) {
+        syncRatePersistState(&job, sameDevice);
         maps();
+        restoreMapDraftOnly();
         status(state.mapOK[0] && state.mapOK[1]
             ? tr(L"Both layers read.", L"两层映射已读回。")
             : tr(L"Layer read incomplete.", L"按键层读取不完整。"));
     } else if (action == APPLY_CONFIG) {
-        if (!job.failed && state.fwOK && !ratePersistPending) {
-            savedDraft.active = 0;
+        int rollbackWarn = lastPresetRollbackFailed();
+        int finalVerified = verifyFinalApplySnapshot(&job);
+        clearPresetRollbackFailed();
+        syncRatePersistState(&job, 1);
+        if (!job.failed && finalVerified && state.fwOK && !ratePersistPending) {
+            retainDormantSensorDrafts(&job);
             clearChanges(); render();
+            if (savedDraft.active) restoreSavedDraftIfMatching();
             formatArray(msg, tr(L"%d settings confirmed.", L"已回读确认 %d 项。"), job.applied);
         } else {
             captureUnconfirmedDraft(&job);
             clearChanges(); render();
             restoreSavedDraftIfMatching();
-            if (!state.fwOK)
+            if (!state.fwOK && rollbackWarn)
+                formatArray(msg, tr(L"Device disconnected and partial register rollback unconfirmed; unconfirmed edits kept.",
+                                    L"最终读回前设备断开，且部分寄存器回滚未确认；未确认编辑已保留。"));
+            else if (!state.fwOK)
                 formatArray(msg, tr(L"Device disconnected before final readback; unconfirmed edits kept.",
                                     L"最终读回前设备断开，未确认的编辑已保留。"));
+            else if (rollbackWarn)
+                formatArray(msg, tr(L"%d confirmed. Partial register rollback unconfirmed; refresh to verify.",
+                                    L"已确认 %d 项。部分寄存器回滚未确认，请刷新核对。"), job.applied);
+            else if (!job.failed && !finalVerified)
+                formatArray(msg, tr(L"%d confirmed. Final readback differed; unconfirmed edits kept.",
+                                    L"已确认 %d 项。最终读回存在差异，未确认编辑已保留。"), job.applied);
             else
                 formatArray(msg, tr(L"%d confirmed. Stopped at first failure; unapplied edits kept.",
                                     L"已确认 %d 项。遇到首个失败后已停止，未完成编辑已保留。"), job.applied);
         }
         status(msg);
     } else {
+        syncRatePersistState(&job, sameDevice);
         clearChanges(); render();
         if (online && savedDraft.active && wcscmp(savedDraft.devicePath, selectedPath) == 0) {
             restoreSavedDraftIfMatching();
@@ -307,20 +523,21 @@ static void handleControl(int id, int event) {
     if (rendering || busy) return;
     if (id == 106 && event == BN_CLICKED) {
         if (!collect()) { status(tr(L"Check the highlighted values first.", L"输入值超出范围，请先修正。")); return; }
+        clearPresetRollbackFailed();
         begin(APPLY_CONFIG); return;
     }
     if (id == 103 && event == BN_CLICKED) {
-        int i, pos[11], target = mapTarget, donor = mapDonor, layer = choice(510), active = pendingActive;
+        int i, pos[13], target = mapTarget, donor = mapDonor, layer = choice(510), active = pendingActive;
         wchar_t edits[15][32];
         int editIDs[] = {207, 208, 209, 210, 211, 420, 421, 422, 423, 424, 430, 431, 432, 433, 434};
         int count = pendingCount;
-        int comboIDs[] = {200, 201, 202, 203, 204, 205, 206, 212, 213, 214, 216};
+        int comboIDs[] = {200, 201, 202, 203, 204, 205, 206, 212, 213, 214, 216, 220, 221};
         int keepTh[4], keepThD[4], keepCD = curveDirty;
         float keepC[CURVE_POINTS];
         memcpy(keepTh, pendingThresh, sizeof keepTh);
         memcpy(keepThD, threshDirty, sizeof keepThD);
         memcpy(keepC, pendingCurve, sizeof keepC);
-        for (i = 0; i < 11; i++) pos[i] = choice(comboIDs[i]);
+        for (i = 0; i < 13; i++) pos[i] = choice(comboIDs[i]);
         for (i = 0; i < 15; i++) GetWindowTextW(ui(editIDs[i]), edits[i], 32);
         zh = !zh; rebuild(); rendering = 1;
         memcpy(pendingThresh, keepTh, sizeof pendingThresh);
@@ -328,7 +545,7 @@ static void handleControl(int id, int event) {
         curveDirty = keepCD;
         memcpy(pendingCurve, keepC, sizeof pendingCurve);
         curveNodesFromTable(pendingCurve, pendingNodes);
-        for (i = 0; i < 11; i++) choose(comboIDs[i], pos[i]);
+        for (i = 0; i < 13; i++) choose(comboIDs[i], pos[i]);
         for (i = 0; i < 15; i++) {
             SetWindowTextW(ui(editIDs[i]), edits[i]);
             if (i >= 5) {
@@ -368,7 +585,7 @@ static void handleControl(int id, int event) {
         mapLayer = choice(510);
         mapTarget = (int)SendMessageW(ui(511), LB_GETCURSEL, 0, 0);
         mapDonor = choice(513);
-        mapDirty = mapLayer >= 0 && mapLayer <= 1 && state.mapOK[mapLayer] &&
+        mapDirty = mapLayer >= 0 && mapLayer <= 1 && state.mapOK[0] && state.mapOK[1] &&
                    mapTarget >= 0 && mapTarget < 8 && mapDonor >= 0 && mapDonor < 8 && mapDonor != mapTarget;
         inputsChanged(); return;
     }
@@ -388,8 +605,10 @@ static void handleControl(int id, int event) {
     } else if (((id >= 420 && id < 425) || (id >= 430 && id < 435)) && event == EN_CHANGE) {
         int v; row = (id - 420) % 10; stageDirty[row] = 1;
         if (number(id, 100, 35000, &v)) SendMessageW(ui(id - 20), TBSETPOS, 1, v);
-    } else if (((id >= 200 && id <= 214) || id == 216) && (event == CBN_SELCHANGE || event == EN_CHANGE)) {
+    } else if (((id >= 200 && id <= 214) || id == 216 || id == 220 || id == 221) && (event == CBN_SELCHANGE || event == EN_CHANGE)) {
         if (id == 216) key = 14;
+        else if (id == 220) key = 15;
+        else if (id == 221) key = 16;
         else { key = id - 200; if (id == 211) key = 10; if (id >= 212) key = id - 201; }
         if (id == 202 && choice(202) >= FPS_PRESET_COUNT) {
             /* Custom/Unlisted is read-only: revert to original preset if one existed. */
@@ -397,6 +616,15 @@ static void handleControl(int id, int event) {
                 rendering = 1; choose(202, state.value[2]); rendering = 0;
             }
             marks[2] = 0;
+            inputsChanged();
+            return;
+        }
+        if (id == 205 && choice(205) >= LANDING_PRESET_COUNT) {
+            /* Mode default/unlisted landing is read-only: revert to original preset if one existed. */
+            if (state.valid[5] && state.value[5] >= 0) {
+                rendering = 1; choose(205, state.value[5]); rendering = 0;
+            }
+            marks[5] = 0;
             inputsChanged();
             return;
         }
@@ -410,6 +638,8 @@ static void handleControl(int id, int event) {
                     integerText(210, 2); integerText(211, 1);
                 }
                 marks[10] = 1;
+            } else {
+                marks[10] = 0;
             }
         }
     } else if (id == 218 && event == EN_CHANGE) {
@@ -499,7 +729,7 @@ static int simulateResetFpsRead(int key, int *value) {
 
 static int testCompatibility(void) {
     Snapshot saved = state; int savedLanguage = zh, ok;
-    unsigned nativeMask = ((1u << KEYS) - 1u) & ~((1u << 2) | (1u << 3) | (1u << 4) | (1u << 5) | (1u << 12) | (1u << 13));
+    unsigned nativeMask = ((1u << KEYS) - 1u) & ~((1u << 2) | (1u << 3) | (1u << 4) | (1u << 5) | (1u << 12) | (1u << 13) | (1u << 15) | (1u << 16));
     zh = 1; state.hook = 0; compatibilityMask = 0;
     readAvailableSettings(&state, simulateRead); render();
     ok = compatibilityMask == nativeMask && IsWindowEnabled(ui(200)) && IsWindowEnabled(ui(201)) &&
@@ -508,6 +738,7 @@ static int testCompatibility(void) {
          IsWindowEnabled(ui(512)) && IsWindowEnabled(ui(503)) && IsWindowEnabled(ui(420)) &&
          !IsWindowEnabled(ui(202)) && !IsWindowEnabled(ui(203)) && !IsWindowEnabled(ui(204)) &&
          !IsWindowEnabled(ui(205)) && !IsWindowEnabled(ui(213)) && !IsWindowEnabled(ui(214)) &&
+         !IsWindowEnabled(ui(220)) && !IsWindowEnabled(ui(221)) &&
          wcsstr(connectionStatus(0), L"原厂兼容") != NULL;
     state.hook = -1; compatibilityMask = 0; readAvailableSettings(&state, simulateRead);
     ok = ok && compatibilityMask == nativeMask && wcsstr(connectionStatus(0), L"未确认") != NULL;
@@ -562,14 +793,80 @@ static int testProfileRoundtrip(void) {
     if (exportProfileToFile(path) != -2) goto out;
     state = saved; render();
 
-    /* CRLF legacy 5-node profile + wired device skipping optional wireless receiver LED (key 14) */
+    /* ViperProfile 2 roundtrip for Landing smooth (key 5=3), Rest deadzone (key 15=0), High-DPI smooth (key 16=2) */
+    state.value[5] = 3; state.value[15] = 0; state.value[16] = 2; render();
+    if (exportProfileToFile(path) != 1) goto out;
+    state = saved; render();
+    if (!importProfileFromFile(path, &skipped, &skippedOpt) ||
+        !collect() || !job.changed[5] || job.desired[5] != 3 ||
+        !job.changed[15] || job.desired[15] != 0 ||
+        !job.changed[16] || job.desired[16] != 2) goto out;
+    state = saved; clearChanges(); render();
+
+    /* Reject mixed ViperProfile 1 files containing v2-only keys (15/16) or Setting 5 3 */
     f = _wfopen(path, L"wb");
     if (!f) goto out;
-    fprintf(f, "ViperProfile 1\r\nStages 2 2\r\n400 400\r\n1600 1600\r\nSetting 8 1800\r\nSetting 14 2\r\nCustomCurveNodes 100 120 150 200 250\r\n");
+    fprintf(f, "ViperProfile 1\nStages 0 0\nSetting 15 0\n");
+    fclose(f);
+    if (importProfileFromFile(path, &skipped, &skippedOpt)) goto out;
+
+    f = _wfopen(path, L"wb");
+    if (!f) goto out;
+    fprintf(f, "ViperProfile 1\nStages 0 0\nSetting 5 1\nSetting 16 0\n");
+    fclose(f);
+    if (importProfileFromFile(path, &skipped, &skippedOpt)) goto out;
+
+    f = _wfopen(path, L"wb");
+    if (!f) goto out;
+    fprintf(f, "ViperProfile 1\nStages 0 0\nSetting 5 3\n");
+    fclose(f);
+    if (importProfileFromFile(path, &skipped, &skippedOpt)) goto out;
+
+    /* Legacy ViperProfile 1 key 5=0 (-> 5=0, 16=1) and key 5=1 (-> 5=2, 16=1) translation */
+    state = saved; state.value[5] = 1; state.value[16] = 0; render();
+    f = _wfopen(path, L"wb");
+    if (!f) goto out;
+    fprintf(f, "ViperProfile 1\nStages 0 0\nSetting 5 0\n");
+    fclose(f);
+    if (!importProfileFromFile(path, &skipped, &skippedOpt) ||
+        !collect() || !job.changed[5] || job.desired[5] != 0 ||
+        !job.changed[16] || job.desired[16] != 1) goto out;
+
+    state = saved; state.value[5] = 0; state.value[16] = 0; render();
+    f = _wfopen(path, L"wb");
+    if (!f) goto out;
+    fprintf(f, "ViperProfile 1\nStages 0 0\nSetting 5 1\n");
+    fclose(f);
+    if (!importProfileFromFile(path, &skipped, &skippedOpt) ||
+        !collect() || !job.changed[5] || job.desired[5] != 2 ||
+        !job.changed[16] || job.desired[16] != 1) goto out;
+
+    /* Legacy ViperProfile 1 on stock (hook=0) & unconfirmed (hook=-1) safely skips translated sensor keys */
+    f = _wfopen(path, L"wb");
+    if (!f) goto out;
+    fprintf(f, "ViperProfile 1\nStages 0 0\nSetting 4 2\nSetting 5 2\nSetting 8 1200\n");
+    fclose(f);
+    state = saved; state.hook = 0; state.valid[4] = state.valid[5] = state.valid[15] = state.valid[16] = 0; render();
+    if (!importProfileFromFile(path, &skipped, &skippedOpt) || !skipped ||
+        !collect() || !job.changed[8] || job.changed[4] || job.changed[5] || job.changed[15] || job.changed[16]) goto out;
+    state = saved; state.hook = -1; state.valid[4] = state.valid[5] = state.valid[15] = state.valid[16] = 0; render();
+    if (!importProfileFromFile(path, &skipped, &skippedOpt) || !skipped ||
+        !collect() || !job.changed[8] || job.changed[4] || job.changed[5] || job.changed[15] || job.changed[16]) goto out;
+
+    /* CRLF legacy ViperProfile 1: 5-node curve + wired skip LED (key 14) + legacy key 4=2 (from 0) & key 5=2 */
+    state = saved; state.value[4] = 0; state.value[5] = 0; state.value[15] = 1; state.value[16] = 0;
+    f = _wfopen(path, L"wb");
+    if (!f) goto out;
+    fprintf(f, "ViperProfile 1\r\nStages 2 2\r\n400 400\r\n1600 1600\r\nSetting 4 2\r\nSetting 5 2\r\nSetting 8 1800\r\nSetting 14 2\r\nCustomCurveNodes 100 120 150 200 250\r\n");
     fclose(f);
     state.pid = 0xc0; state.valid[14] = 0; render();
     if (!importProfileFromFile(path, &skipped, &skippedOpt) || !skippedOpt) goto out;
     ok = collect() && job.desiredTable[2] == 2 && job.desiredTable[1] == 2 &&
+         job.changed[4] && job.desired[4] == 1 &&
+         job.changed[5] && job.desired[5] == 2 &&
+         job.changed[15] && job.desired[15] == 2 &&
+         job.changed[16] && job.desired[16] == 3 &&
+         choice(204) == 1 && choice(205) == 2 && choice(220) == 2 && choice(221) == 3 &&
          job.changed[8] && job.desired[8] == 1800 && !job.changed[14] &&
          curveDirty && pendingCurve[249] >= 2.49f && pendingCurve[249] <= 2.51f;
 out:
@@ -644,7 +941,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE prev, LPSTR commandLine, int sh
             wchar_t hdr[160];
             GetWindowTextW(ui(104), hdr, 160);
             if (!wcsstr(hdr, L"1.15.09") || (!wcsstr(hdr, L"Charging") && !wcsstr(hdr, L"充电中")) ||
-                !wcsstr(hdr, L"(0x01)")) return 70;
+                !wcsstr(hdr, L"0x01") || (!wcsstr(hdr, L"S1:1.15") && !wcsstr(hdr, L"槽1:1.15"))) return 70;
         }
         if (!collect() || job.stagesChanged || choice(202) != 4 || !ui(512) || !ui(216)) return 21;
         /* P1-09 & P1-D: activeStage differs from stored table[1]=5; shrinking 5->3 must yield valid active=2 */
@@ -679,7 +976,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE prev, LPSTR commandLine, int sh
         state.mapOK[0] = state.mapOK[1] = 0; clearChanges(); render();
         restoreSavedDraftIfMatching();
         if (mapDirty) return 87; /* cannot restore before mapping is reloaded */
-        state.mapOK[1] = 1; /* after perform() reloads mapping on reconnect */
+        state.mapOK[0] = state.mapOK[1] = 1; /* after perform() reloads both layers on reconnect */
         restoreSavedDraftIfMatching();
         if (!mapDirty || mapLayer != 1 || mapTarget != 2 || mapDonor != 3) return 79;
         savedDraft.active = 0; clearChanges(); render();
@@ -774,6 +1071,199 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE prev, LPSTR commandLine, int sh
         clearChanges(); render(); showPage(0);
         choose(216, 3); handleControl(216, CBN_SELCHANGE);
         if (!collect() || !job.changed[14] || job.desired[14] != 3) return 73;
+        clearChanges(); render();
+        /* Verify new Rest Deadzone (220/key15), High-DPI Smooth (221/key16) & Landing Smooth (205/key5) */
+        if (!ui(220) || !ui(221)) return 103;
+        choose(220, 0); handleControl(220, CBN_SELCHANGE);
+        choose(221, 2); handleControl(221, CBN_SELCHANGE);
+        choose(205, 1); handleControl(205, CBN_SELCHANGE);
+        if (!collect() || !job.changed[15] || job.desired[15] != 0 ||
+            !job.changed[16] || job.desired[16] != 2 || !job.changed[5] || job.desired[5] != 1) return 104;
+        /* P2-2: Language switch preserves key 15 & 16 selections */
+        handleControl(103, BN_CLICKED);
+        if (choice(220) != 0 || choice(221) != 2) return 105;
+        handleControl(103, BN_CLICKED);
+        if (choice(220) != 0 || choice(221) != 2) return 106;
+        /* P1-2: Final readback drift rejects confirmation, decrements applied, and keeps draft (key 15 & 16) */
+        job.failed = 0; job.applied = 3;
+        job.succeeded[15] = 1; job.succeeded[16] = 1; job.succeeded[5] = 1;
+        state.value[15] = 1; /* drifted away from desired 0 */
+        state.value[16] = 0; /* drifted away from desired 2 */
+        state.value[5] = 1;
+        if (verifyFinalApplySnapshot(&job) || job.succeeded[15] || job.succeeded[16] || job.applied != 1) return 107;
+        captureUnconfirmedDraft(&job);
+        if (!savedDraft.active || !savedDraft.keepMarks[15] || !savedDraft.keepMarks[16] || savedDraft.keepMarks[5]) return 108;
+        /* P1-1: Reconnect on stock firmware keeps sensor drafts dormant without marking or scheduling */
+        clearChanges(); state.hook = 0; state.valid[15] = 0; state.valid[16] = 0; render();
+        restoreSavedDraftIfMatching();
+        if (marks[15] || marks[16] || !savedDraft.keepMarks[15] || !savedDraft.keepMarks[16] ||
+            !collect() || job.changed[15] || job.changed[16] || job.hasTarget[15] || job.hasTarget[16]) return 109;
+        /* P1-1: Applying an unrelated native setting preserves dormant sensor drafts even if Hook recovers */
+        integerText(208, 600); handleControl(208, EN_CHANGE);
+        if (!collect() || !job.changed[8] || job.changed[15] || job.changed[16]) return 111;
+        job.before.hook = 0; job.before.valid[15] = 0; job.before.valid[16] = 0;
+        state.hook = 1; state.valid[15] = 1; state.valid[16] = 1;
+        retainDormantSensorDrafts(&job);
+        if (!savedDraft.active || !savedDraft.keepMarks[15] || !savedDraft.keepMarks[16]) return 112;
+        clearChanges(); state.value[15] = 1; state.value[16] = 0; render();
+        restoreSavedDraftIfMatching();
+        if (!marks[15] || !marks[16] || choice(220) != 0 || choice(221) != 2) return 121;
+        /* Reverse case: once Hook is active at apply start and user manually reverts key 15/16, do NOT resurrect old draft */
+        job.before.hook = 1; job.before.valid[15] = 1; job.before.valid[16] = 1;
+        retainDormantSensorDrafts(&job);
+        if (savedDraft.active || savedDraft.keepMarks[15] || savedDraft.keepMarks[16]) return 125;
+        /* Re-seed dormant draft for stock failure test */
+        savedDraft.active = 1; lstrcpynW(savedDraft.devicePath, selectedPath, 512);
+        savedDraft.keepMarks[15] = 1; savedDraft.keyVal[15] = 0;
+        savedDraft.keepMarks[16] = 1; savedDraft.keyVal[16] = 2;
+        job.before.hook = 0; job.before.valid[15] = 0; job.before.valid[16] = 0;
+        state.hook = 0; state.valid[15] = 0; state.valid[16] = 0;
+        marks[8] = 1; job.failed = 1; job.succeeded[8] = 0;
+        captureUnconfirmedDraft(&job);
+        if (!savedDraft.active || !savedDraft.keepMarks[8] || !savedDraft.keepMarks[15] || !savedDraft.keepMarks[16]) return 113;
+        /* Reconnect with livehook active restores dormant key 15 & 16 drafts cleanly */
+        clearChanges(); state.hook = 1; state.valid[15] = 1; state.valid[16] = 1;
+        state.value[15] = 1; state.value[16] = 0; render();
+        restoreSavedDraftIfMatching();
+        if (!marks[15] || !marks[16] || choice(220) != 0 || choice(221) != 2 ||
+            !collect() || !job.changed[15] || job.desired[15] != 0 ||
+            !job.changed[16] || job.desired[16] != 2) return 110;
+        /* P1-2: Final disconnect clears succeeded (including mapSucceeded) so captureUnconfirmedDraft keeps all edits */
+        job.applied = 3; job.succeeded[15] = 1; job.succeeded[16] = 1; job.copyMap = 1; job.mapSucceeded = 1;
+        state.fwOK = 0;
+        if (verifyFinalApplySnapshot(&job) || job.succeeded[15] || job.succeeded[16] || job.mapSucceeded || job.applied != 0) return 114;
+        captureUnconfirmedDraft(&job);
+        if (!savedDraft.active || !savedDraft.keepMarks[15] || !savedDraft.keepMarks[16] || !savedDraft.hasMapDraft) return 115;
+        state.fwOK = 1; savedDraft.active = 0;
+        /* P1-2: Final Hook loss after modeChanged preserves tracked unmodified sensor target */
+        clearChanges(); state.hook = 1; state.valid[15] = 1; state.value[15] = 1; render();
+        integerText(208, 450); handleControl(208, EN_CHANGE);
+        if (!collect()) return 116;
+        job.before.hook = 1; job.modeChanged = 1; job.hasTarget[15] = 1; job.wantTarget[15] = 1;
+        state.hook = 0; state.valid[15] = 0;
+        if (verifyFinalApplySnapshot(&job)) return 116;
+        captureUnconfirmedDraft(&job);
+        if (!savedDraft.active || !savedDraft.keepMarks[15] || savedDraft.keyVal[15] != 1) return 116;
+        state.hook = 1; state.valid[15] = 1; savedDraft.active = 0;
+        /* P1-2: activeOnly with unread activeStage, wireless rate -> re-arms ratePersistPending, asymmetric LOD mode restore */
+        memset(&job, 0, sizeof job);
+        job.stagesChanged = 1; job.activeOnly = 1; job.stagesSucceeded = 1; job.applied = 1;
+        job.desiredTable[1] = 2;
+        state.stagesOK = 1; state.table[1] = 2; state.activeStageOK = 0; state.activeStage = 1;
+        if (verifyFinalApplySnapshot(&job) || job.stagesSucceeded || job.applied != 0) return 117;
+        state.activeStageOK = 1; state.activeStage = 2;
+        memset(&job, 0, sizeof job);
+        job.action = APPLY_CONFIG; job.changed[0] = 1; job.desired[0] = 4000; job.succeeded[0] = 1; job.applied = 1;
+        state.pid = 0xc1; state.valid[0] = 1; state.value[0] = 4000; state.rateStoredOK = 0; ratePersistPending = 0;
+        if (verifyFinalApplySnapshot(&job) || job.succeeded[0] || job.applied != 0) return 118;
+        syncRatePersistState(&job, 1);
+        if (!ratePersistPending || ratePersistTarget != 4000) return 122;
+        /* Retry wireless rate succeeds with matching runtime & stored readback -> verify succeeds & clears pending */
+        job.succeeded[0] = 1; job.applied = 1;
+        state.rateStoredOK = 1; state.rateStored = 4000; state.value[0] = 4000;
+        if (!verifyFinalApplySnapshot(&job) || !job.succeeded[0] || job.applied != 1) return 124;
+        syncRatePersistState(&job, 1);
+        if (ratePersistPending || ratePersistTarget != 0) return 124;
+        clearPresetRollbackFailed();
+        if (lastPresetRollbackFailed()) return 126;
+        state.rateStoredOK = 1; state.rateStored = 1000; state.value[0] = 1000;
+        memset(&job, 0, sizeof job);
+        job.changed[10] = 1; job.desired[10] = 0x0603; job.succeeded[10] = 1; job.applied = 1;
+        state.valid[10] = 1; state.value[10] = 0x0603; state.valid[1] = 1; state.value[1] = 1;
+        if (verifyFinalApplySnapshot(&job) || job.succeeded[10] || job.applied != 0) return 119;
+        choose(201, 3); marks[10] = 1; integerText(210, 6); integerText(211, 3);
+        captureUnconfirmedDraft(&job);
+        clearChanges(); choose(201, 1); render();
+        restoreSavedDraftIfMatching();
+        if (choice(201) != 3 || !marks[1] || !marks[10]) return 123;
+        /* P1-1: Switching asymmetric LOD back to symmetric clears marks[10] so unrelated failure won't revert to asymmetric */
+        choose(201, 1); handleControl(201, CBN_SELCHANGE);
+        if (marks[10]) return 127;
+        memset(&job, 0, sizeof job); job.before = state; job.failed = 1;
+        captureUnconfirmedDraft(&job);
+        if (savedDraft.keepMarks[10]) return 127;
+        savedDraft.active = 0;
+        /* P1-2: Wireless runtime != stored does NOT auto-schedule key 0 when user did not edit rate and no retry pending */
+        clearChanges(); ratePersistPending = 0;
+        state.pid = 0xc1; state.valid[0] = 1; state.value[0] = 1000; state.rateStoredOK = 1; state.rateStored = 2000;
+        render();
+        integerText(208, 420); handleControl(208, EN_CHANGE);
+        if (!collect() || !job.changed[8] || job.changed[0]) return 128;
+        state.rateStored = 1000;
+        /* P1-3: Final readback verifies copyMap by dual-layer logical IDs */
+        memset(&job, 0, sizeof job);
+        job.before = state; job.copyMap = 1; job.layer = 1; job.targetRow = 0; job.sourceRow = 1;
+        job.mapSucceeded = 1; job.applied = 1;
+        state.mapOK[0] = state.mapOK[1] = 1;
+        if (verifyFinalApplySnapshot(&job) || job.mapSucceeded || job.applied != 0) return 129;
+        memcpy(state.records[1][0], job.before.records[1][1], 7);
+        job.mapSucceeded = 1; job.applied = 1;
+        if (!verifyFinalApplySnapshot(&job) || !job.mapSucceeded || job.applied != 1) return 129;
+        memcpy(state.records[1][0], job.before.records[1][0], 7);
+        /* P1-4: Dormant stage/threshold/curve drafts survive unrelated apply when unread at apply start */
+        savedDraft.active = 1; lstrcpynW(savedDraft.devicePath, selectedPath, 512);
+        savedDraft.hasStageDraft = 1; savedDraft.keepCount = 3;
+        savedDraft.keepThreshDirty[2] = 1; savedDraft.keepThresh[2] = 18;
+        savedDraft.hasCurveDraft = 1;
+        memset(&job, 0, sizeof job); job.before.stagesOK = 0; job.before.threshOK[2] = 0; job.before.customCurveOK = 0;
+        retainDormantSensorDrafts(&job);
+        if (!savedDraft.active || !savedDraft.hasStageDraft || !savedDraft.keepThreshDirty[2] || !savedDraft.hasCurveDraft) return 130;
+        savedDraft.active = 0;
+        /* P2-1: Unlisted native landing smooth (-1) displays Mode default placeholder without blocking collect */
+        clearChanges(); state.value[5] = -1; render();
+        if (choice(205) != LANDING_PRESET_COUNT || !collect() || job.changed[5]) return 131;
+        /* P2-5: Short 00:81 version (fw[79]==0) formats major.minor without patch byte */
+        {
+            wchar_t fwTxt[128] = L"";
+            state.fw[79] = 0; render();
+            GetWindowTextW(ui(104), fwTxt, 128);
+            if (!wcsstr(fwTxt, L"1.15 ") || wcsstr(fwTxt, L"1.15.09")) return 132;
+            state.fw[79] = 1;
+        }
+        /* P1-1 (round 2): ratePersistPending retry uses ratePersistTarget (4000) even when UI combo reset to 1000 */
+        clearChanges();
+        state.pid = 0xc1; state.valid[0] = 1; state.value[0] = 1000; state.rateStoredOK = 1; state.rateStored = 1000;
+        ratePersistPending = 1; ratePersistTarget = 4000;
+        render();
+        if (!collect() || !job.changed[0] || job.desired[0] != 4000) return 133;
+        ratePersistPending = 0; ratePersistTarget = 0;
+        /* P1-2 (round 2): Single-layer mapping read refuses mapDirty / copyMap */
+        clearChanges(); state.mapOK[0] = 0; state.mapOK[1] = 1; maps();
+        choose(510, 1); SendMessageW(ui(511), LB_SETCURSEL, 0, 0); choose(513, 1);
+        handleControl(513, CBN_SELCHANGE);
+        if (mapDirty || !collect() || job.copyMap) return 134;
+        /* P1-3 (round 2): restoreMapDraftOnly restores dormant map draft after MAPPING read without wiping marks[8] */
+        marks[8] = 1;
+        savedDraft.active = 1; lstrcpynW(savedDraft.devicePath, selectedPath, 512);
+        savedDraft.hasMapDraft = 1; savedDraft.keepMapLayer = 1;
+        savedDraft.keepMapTargetId = state.ids[1][0]; savedDraft.keepMapDonorId = state.ids[1][1];
+        state.mapOK[0] = 1; state.mapOK[1] = 1;
+        restoreMapDraftOnly();
+        if (!mapDirty || !marks[8] || mapTarget != 0 || mapDonor != 1) return 135;
+        savedDraft.active = 0; clearChanges();
+        /* P1 (final): Dormant map draft survives when target layer is OK but other layer is unreadable */
+        savedDraft.active = 1; lstrcpynW(savedDraft.devicePath, selectedPath, 512);
+        savedDraft.hasMapDraft = 1; savedDraft.keepMapLayer = 1;
+        savedDraft.keepMapTargetId = state.ids[1][0]; savedDraft.keepMapDonorId = state.ids[1][1];
+        memset(&job, 0, sizeof job); job.before.mapOK[0] = 0; job.before.mapOK[1] = 1;
+        retainDormantSensorDrafts(&job);
+        if (!savedDraft.active || !savedDraft.hasMapDraft) return 137;
+        captureUnconfirmedDraft(&job);
+        if (!savedDraft.active || !savedDraft.hasMapDraft) return 137;
+        savedDraft.active = 0; clearChanges();
+        /* P2-2 (round 2): Offline mouse still displays receiver dual-slot (00:BA) vs compat conn (00:B8) */
+        {
+            wchar_t rxTxt[128] = L"";
+            online = 0; state.pid = 0xc1; state.rxOK = 1; state.rxSlots = 2; state.rxConn = 1;
+            render();
+            GetWindowTextW(ui(104), rxTxt, 128);
+            if (!wcsstr(rxTxt, L"Slots 0x02") && !wcsstr(rxTxt, L"双槽 0x02")) return 136;
+            state.rxSlots = -1; render();
+            GetWindowTextW(ui(104), rxTxt, 128);
+            if (!wcsstr(rxTxt, L"Conn 0x01") && !wcsstr(rxTxt, L"连接 0x01")) return 136;
+            online = 1; state.rxSlots = 1;
+        }
+        state.value[16] = 0; state.value[5] = 0;
         clearChanges(); state.value[2] = 4; render();
         if (!testProfileRoundtrip()) return 74;
         {

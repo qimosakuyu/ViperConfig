@@ -19,16 +19,21 @@ static void formatWide(wchar_t *out, size_t count, const wchar_t *fmt, ...) {
 
 static int keyToId(int k) {
     if (k == 14) return 216;
+    if (k == 15) return 220;
+    if (k == 16) return 221;
     return k >= 11 ? 201 + k : 200 + k;
 }
 
+#define LANDING_PRESET_COUNT 4
+
 typedef struct {
     int value[KEYS], valid[KEYS], stagesOK, mapOK[2], pid, fwOK, battery, rxOK, charge, rxConn;
+    int rxSlots, rxSlotVerOK;
     int activeStage, activeStageOK, rateStored, rateStoredOK;
     int hook;
     int threshOK[4], thresh[4], customCurveOK;
     float customCurve[CURVE_POINTS];
-    unsigned char table[38], ids[2][8], records[2][8][7], fw[80], rx[80];
+    unsigned char table[38], ids[2][8], records[2][8][7], fw[80], rx[80], rxSlotVer[8];
 } Snapshot;
 
 typedef struct {
@@ -95,7 +100,7 @@ static void putStage(unsigned char t[38], int row, int axis, int value) {
 }
 
 static int needsSensorHook(int key) {
-    return (key >= 2 && key <= 5) || key == 12 || key == 13;
+    return (key >= 2 && key <= 5) || key == 12 || key == 13 || key == 15 || key == 16;
 }
 
 static void readAvailableSettings(Snapshot *s, int (*reader)(int, int *)) {
@@ -107,10 +112,15 @@ static void readAvailableSettings(Snapshot *s, int (*reader)(int, int *)) {
 static void readAll(Snapshot *s) {
     memset(s, 0, sizeof *s);
     s->pid = connectedPid();
-    s->battery = -1; s->charge = -1; s->rxConn = -1;
+    s->battery = -1; s->charge = -1; s->rxConn = -1; s->rxSlots = -1;
     s->fwOK = mouseVersion(s->fw);
     if (!s->fwOK) {
-        if (s->pid == 0xc1) readReceiverConn(&s->rxConn);
+        if (s->pid == 0xc1) {
+            s->rxOK = receiverVersion(s->rx);
+            readReceiverConn(&s->rxConn);
+            readReceiverSlots(&s->rxSlots);
+            s->rxSlotVerOK = readReceiverSlotVersions(s->rxSlotVer);
+        }
         return;
     }
     {
@@ -120,6 +130,8 @@ static void readAll(Snapshot *s) {
         if (s->pid == 0xc1) {
             s->rxOK = receiverVersion(s->rx);
             readReceiverConn(&s->rxConn);
+            readReceiverSlots(&s->rxSlots);
+            s->rxSlotVerOK = readReceiverSlotVersions(s->rxSlotVer);
             s->rateStoredOK = readWirelessRateStored(&s->rateStored);
         }
     }
@@ -158,8 +170,9 @@ static int applySingleKey(int k) {
 
 static int reconcileSensorTargetsAfterModeChange(int (*reader)(int, int *)) {
     int k, cur;
+    if (job.before.hook != 1) return 1;
     for (k = 0; k < KEYS; k++) {
-        if (!needsSensorHook(k) || !job.hasTarget[k]) continue;
+        if (!needsSensorHook(k) || !job.before.valid[k] || !job.hasTarget[k]) continue;
         if (!reader(k, &cur)) return 0;
         job.before.value[k] = cur;
         if (cur != job.wantTarget[k]) {
@@ -213,13 +226,13 @@ static DWORD WINAPI perform(void *arg) {
             if (k == 0) job.modeChanged = 1;
             if (!applySingleKey(k)) job.failed++;
         }
-        /* Phase 2: If DPI/polling changed, re-read all tracked sensor-hook items and
-           re-schedule any item whose value was reset away from the desired target. */
-        if (!job.failed) {
+        /* Phase 2: If DPI/polling changed and sensor hook is active, re-read tracked
+           sensor-hook items and re-schedule any item reset away from the desired target. */
+        if (!job.failed && job.before.hook == 1) {
             if (job.modeChanged && !reconcileSensorTargetsAfterModeChange(readSetting))
                 job.failed++;
             for (k = 0; k < KEYS && !job.failed; k++) {
-                if (!job.changed[k] || !needsSensorHook(k)) continue;
+                if (!job.changed[k] || !needsSensorHook(k) || !job.before.valid[k]) continue;
                 if (!applySingleKey(k)) job.failed++;
             }
         }
@@ -265,8 +278,7 @@ static void inputsChanged(void) {
     for (i = 0; i < KEYS; i++) dirty |= marks[i];
     for (i = 0; i < 5; i++) dirty |= stageDirty[i];
     if (state.pid == 0xc1 && state.valid[0] &&
-        ((state.rateStoredOK && state.rateStored != state.value[0]) ||
-         (ratePersistPending && (!state.rateStoredOK || state.rateStored != ratePersistTarget))))
+        ratePersistPending && (!state.rateStoredOK || state.rateStored != ratePersistTarget))
         dirty = 1;
     EnableWindow(ui(106), dirty && online && !busy);
 }
@@ -332,8 +344,19 @@ static void options(void) {
         item(203, i ? tr(L"On", L"开") : tr(L"Off", L"关"));
         item(206, i ? tr(L"On", L"开") : tr(L"Off", L"关"));
     }
-    item(204, tr(L"Default", L"默认")); item(204, tr(L"Disabled", L"关闭")); item(204, tr(L"Light timer", L"保留定时"));
-    item(205, tr(L"Short set-down", L"短落地窗口")); item(205, tr(L"Ripple off", L"波纹控制关闭")); item(205, tr(L"Ripple on", L"波纹控制开启"));
+    item(204, tr(L"Default", L"默认")); item(204, tr(L"Disabled", L"关闭"));
+    item(205, tr(L"6.25 ms (Raw)", L"6.25 ms 极短"));
+    item(205, tr(L"12.5 ms (Balanced)", L"12.5 ms 适中"));
+    item(205, tr(L"450 ms (Stock)", L"450 ms 原厂"));
+    item(205, tr(L"FW High-CPI (0x10)", L"固件高 CPI"));
+    item(205, tr(L"Mode default / Auto", L"模式原值 / 自动"));
+    item(220, tr(L"Off (Raw)", L"全关 (Raw)"));
+    item(220, tr(L"Clean (Stock)", L"轻度 (原厂)"));
+    item(220, tr(L"Steady", L"强防震"));
+    item(221, tr(L"Off (Raw)", L"全关 (Raw)"));
+    item(221, tr(L"Light (Stock)", L"轻度 (原厂)"));
+    item(221, tr(L"Medium", L"中度"));
+    item(221, tr(L"Heavy", L"重度"));
     item(212, tr(L"Classic", L"经典"));
     item(212, tr(L"Natural", L"自然"));
     item(212, tr(L"Jump", L"跳跃"));
@@ -399,10 +422,14 @@ static void render(void) {
     }
     if (!deviceCount) { item(101, tr(L"No device connected", L"未连接设备")); selected = 0; }
     choose(101, selected);
-    if (online)
-        formatArray(s, L"%u.%u.%02u  •  %ls", state.fw[0], state.fw[1], state.fw[2],
-                    state.pid == 0xc1 ? tr(L"Wireless", L"无线") : tr(L"Wired", L"有线"));
-    else lstrcpyW(s, L"—");
+    if (online) {
+        if (state.fw[79])
+            formatArray(s, L"%u.%u.%02u  •  %ls", state.fw[0], state.fw[1], state.fw[2],
+                        state.pid == 0xc1 ? tr(L"Wireless", L"无线") : tr(L"Wired", L"有线"));
+        else
+            formatArray(s, L"%u.%u  •  %ls", state.fw[0], state.fw[1],
+                        state.pid == 0xc1 ? tr(L"Wireless", L"无线") : tr(L"Wired", L"有线"));
+    } else lstrcpyW(s, L"—");
     if (online && state.battery >= 0) {
         wchar_t detail[70];
         if (state.charge == 1)
@@ -411,14 +438,30 @@ static void render(void) {
             formatArray(detail, L"  •  %d%%", state.battery);
         lstrcatW(s, detail);
     }
-    if (online && state.rxOK) {
-        wchar_t detail[80];
-        if (state.rxConn >= 0)
-            formatArray(detail, tr(L"  •  Rx %u.%u.%02u (0x%02X)", L"  •  接收器 %u.%u.%02u (0x%02X)"),
-                        state.rx[0], state.rx[1], state.rx[2], state.rxConn);
+    if (state.pid == 0xc1 && (state.rxOK || state.rxSlots >= 0 || state.rxConn >= 0)) {
+        wchar_t detail[128], rxv[24], slotTxt[48];
+        if (state.rxOK) {
+            if (state.rx[79]) formatArray(rxv, L"%u.%u.%02u", state.rx[0], state.rx[1], state.rx[2]);
+            else formatArray(rxv, L"%u.%u", state.rx[0], state.rx[1]);
+        } else {
+            lstrcpyW(rxv, L"—");
+        }
+        if (state.rxSlots >= 0)
+            formatArray(slotTxt, tr(L"Slots 0x%02X", L"双槽 0x%02X"), state.rxSlots);
+        else if (state.rxConn >= 0)
+            formatArray(slotTxt, tr(L"Conn 0x%02X", L"连接 0x%02X"), state.rxConn);
         else
-            formatArray(detail, tr(L"  •  Rx %u.%u.%02u", L"  •  接收器 %u.%u.%02u"), state.rx[0], state.rx[1], state.rx[2]);
-        lstrcatW(s, detail);
+            slotTxt[0] = 0;
+        if (slotTxt[0] && state.rxSlotVerOK && (state.rxSlotVer[0] || state.rxSlotVer[1] || state.rxSlotVer[4] || state.rxSlotVer[5]))
+            formatArray(detail, tr(L"%lsRx %ls (%ls S1:%u.%u S2:%u.%u)", L"%ls接收器 %ls (%ls 槽1:%u.%u 槽2:%u.%u)"),
+                        online ? L"  •  " : L"", rxv, slotTxt,
+                        state.rxSlotVer[0], state.rxSlotVer[1], state.rxSlotVer[4], state.rxSlotVer[5]);
+        else if (slotTxt[0])
+            formatArray(detail, tr(L"%lsRx %ls (%ls)", L"%ls接收器 %ls (%ls)"), online ? L"  •  " : L"", rxv, slotTxt);
+        else
+            formatArray(detail, tr(L"%lsRx %ls", L"%ls接收器 %ls"), online ? L"  •  " : L"", rxv);
+        if (online) lstrcatW(s, detail);
+        else lstrcpynW(s, detail, 128);
     }
     SetWindowTextW(ui(104), s);
     SendMessageW(ui(200), CB_RESETCONTENT, 0, 0);
@@ -443,6 +486,8 @@ static void render(void) {
             else { SetWindowTextW(ui(210), L""); SetWindowTextW(ui(211), L""); }
         } else if (i == 2) {
             choose(id, state.valid[i] ? (state.value[i] >= 0 ? state.value[i] : FPS_PRESET_COUNT) : -1);
+        } else if (i == 5) {
+            choose(id, state.valid[i] ? (state.value[i] >= 0 ? state.value[i] : LANDING_PRESET_COUNT) : -1);
         } else {
             choose(id, state.valid[i] ? state.value[i] : -1);
         }
@@ -501,7 +546,9 @@ static int collectInto(Job *dst) {
     int k, j, v, cpiDiff = 0, curActive = currentActiveStage(&state);
     memset(dst, 0, sizeof *dst);
     dst->before = state;
-    if (mapDirty) { dst->copyMap = 1; dst->layer = mapLayer; dst->targetRow = mapTarget; dst->sourceRow = mapDonor; }
+    if (mapDirty && state.mapOK[0] && state.mapOK[1]) {
+        dst->copyMap = 1; dst->layer = mapLayer; dst->targetRow = mapTarget; dst->sourceRow = mapDonor;
+    }
     memcpy(dst->desiredTable, state.table, 38);
     dst->desiredTable[2] = (unsigned char)pendingCount;
     for (k = 0; k < pendingCount; k++) {
@@ -539,9 +586,9 @@ static int collectInto(Job *dst) {
         }
     }
 
-    /* Record known sensor-hook targets so Phase 2 can restore any item reset by DPI/polling. */
+    /* Record known sensor-hook targets only when hook is confirmed active. */
     for (k = 0; k < KEYS; k++) {
-        if (needsSensorHook(k) && state.valid[k] && state.value[k] >= 0) {
+        if (needsSensorHook(k) && state.hook == 1 && state.valid[k] && state.value[k] >= 0) {
             dst->hasTarget[k] = 1;
             dst->wantTarget[k] = state.value[k];
         }
@@ -549,15 +596,21 @@ static int collectInto(Job *dst) {
 
     for (k = 0; k < KEYS; k++) {
         int rateNeedsPersist = (k == 0 && state.pid == 0xc1 && state.valid[0] &&
-                                ((state.rateStoredOK && state.rateStored != state.value[0]) ||
-                                 (ratePersistPending && (!state.rateStoredOK || state.rateStored != ratePersistTarget))));
+                                ratePersistPending && (!state.rateStoredOK || state.rateStored != ratePersistTarget));
         if (!marks[k] && !rateNeedsPersist) continue;
+        if (needsSensorHook(k) && (state.hook != 1 || !state.valid[k])) continue;
         if (k == 10 && choice(201) != 3) continue;
         if (k == 2 && choice(202) >= FPS_PRESET_COUNT) {
             /* Custom/Unlisted placeholder is read-only; do not block other edits or export. */
             continue;
         }
-        if (!valueFromUI(k, &v)) return 0;
+        if (k == 5 && choice(205) >= LANDING_PRESET_COUNT) {
+            /* Mode default/unlisted landing placeholder is read-only; do not block other edits or export. */
+            continue;
+        }
+        if (k == 0 && !marks[0] && rateNeedsPersist) {
+            v = ratePersistTarget;
+        } else if (!valueFromUI(k, &v)) return 0;
         dst->desired[k] = v;
         dst->hasTarget[k] = 1;
         dst->wantTarget[k] = v;

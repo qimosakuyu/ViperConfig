@@ -17,12 +17,16 @@ int writeActiveStage(int stage);
 int readWirelessRateStored(int *rate);
 int readCharging(int *charging);
 int readReceiverConn(int *bitmap);
+int readReceiverSlots(int *bitmap);
+int readReceiverSlotVersions(unsigned char ver[8]);
 int copyAssignment(int layer, int target, int source, const unsigned char *expected, const unsigned char *donor);
 int readMapping(int layer, unsigned char ids[8], unsigned char records[8][7]);
 #define CURVE_POINTS 250
 #define CURVE_MAX_THRESHOLD 250
 int readSetting(int key, int *value);
 int writeSetting(int key, int value);
+int lastPresetRollbackFailed(void);
+void clearPresetRollbackFailed(void);
 int readCurveThreshold(int mode, int *value);
 int writeCurveThreshold(int mode, int value);
 int readCustomCurve(float pts[CURVE_POINTS]);

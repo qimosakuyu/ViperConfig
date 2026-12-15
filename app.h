@@ -3,7 +3,7 @@
 
 #include <windows.h>
 
-#define KEYS 15
+#define KEYS 17
 
 int discover(void);
 int bindDevice(int index);

@@ -20,7 +20,7 @@ static const float curveJump30[30] = {
     1.497f, 1.499f, 1.499f, 1.500f, 1.500f, 1.500f, 1.500f, 1.500f, 1.500f, 1.500f
 };
 
-static int curveDragNode = -1;
+static int curveDragNode = -1, curveDragStartY = 0, curveDragMoved = 0;
 static int curveClassRegistered = 0;
 
 static float clampCurveEditY(float y) {
@@ -160,11 +160,9 @@ static LRESULT CALLBACK curveCanvasProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
             }
             if (best >= 0) {
                 curveDragNode = best;
+                curveDragStartY = my;
+                curveDragMoved = 0;
                 SetCapture(w);
-                pendingNodes[best] = curvePxToY(&pr, my);
-                curveEvalFromNodes(pendingNodes, pendingCurve);
-                curveDirty = 1;
-                inputsChanged();
                 InvalidateRect(w, NULL, FALSE);
             }
         }
@@ -174,6 +172,8 @@ static LRESULT CALLBACK curveCanvasProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
         if (curveDragNode >= 0 && (wp & MK_LBUTTON)) {
             RECT pr;
             int my = (short)HIWORD(lp);
+            if (!curveDragMoved && my == curveDragStartY) return 0;
+            curveDragMoved = 1;
             curvePlotRect(w, &pr);
             pendingNodes[curveDragNode] = curvePxToY(&pr, my);
             curveEvalFromNodes(pendingNodes, pendingCurve);
@@ -186,6 +186,7 @@ static LRESULT CALLBACK curveCanvasProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
     case WM_CAPTURECHANGED:
         if (curveDragNode >= 0) {
             curveDragNode = -1;
+            curveDragMoved = 0;
             if (GetCapture() == w) ReleaseCapture();
             InvalidateRect(w, NULL, FALSE);
         }
