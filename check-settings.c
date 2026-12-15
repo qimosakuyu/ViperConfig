@@ -8,11 +8,12 @@ static B reg[32][128], stages[38], activeStage = 1, mode = 1, sym = 1, lift = 0,
 static B curveThresh[2][4];
 static B customCurveBuf[1000], customCurveActive[1000];
 static int customCurveSeq, customCurveCount = 250;
-static int badReg = -1, badRead = 0, writes = 0, badCmd = -1, mismatchMode = 0, badId = 0, pid = 0xc1;
+static int badReg = -1, badRead = 0, dropSpiWriteAck = 0, writes = 0, badCmd = -1, mismatchMode = 0, badId = 0, pid = 0xc1;
 static B mapped[7]; static int mappedId = -1, mappedLayer = -1, shared = 88;
 static int profiles[2][3], angleOn[2], pct = 13, seconds = 300, rates[2] = {8, 8}, failPersistRate = 0;
 static int failRestoreCurve = 0, mismatchRestoreCurve = 0, dropEnterCustomAck = 0;
-static int rxLed = 1, rxConn = 1, charging = 1, sent = 0;
+static int rxLed = 1, rxConn = 1, rxSlots = 3, charging = 1, sent = 0;
+static B rxSlotVer[8] = {1, 15, 9, 0, 1, 14, 0, 0};
 #define CHECK(x) do { ++sent; if (!(x)) { printf("FAIL line %d: %s\n", __LINE__, #x); exit(2); } } while (0)
 
 int connectedPid(void) { return pid; }
@@ -23,6 +24,8 @@ int receiverCommand(int cls, int cmd, B *a, int n, B out[80]) {
     if (cls == 7 && cmd == 0x90 && n == 1) { out[0] = (B)rxLed; return 1; }
     if (cls == 7 && cmd == 0x10 && n == 1) { if (a[0] > 3) return 0; ++writes; rxLed = a[0]; return 1; }
     if (cls == 0 && cmd == 0xb8 && n == 1) { out[0] = (B)rxConn; return 1; }
+    if (cls == 0 && cmd == 0xba && n == 1) { out[0] = (B)rxSlots; return 1; }
+    if (cls == 0 && cmd == 0x93 && n == 8) { memcpy(out, rxSlotVer, 8); return 1; }
     return 0;
 }
 
@@ -33,7 +36,14 @@ int command(int cls, int cmd, B *a, int n, B out[80]) {
     if (n < 1 || n > 80) return 0;
     if (cls == 11 && cmd == 0x86 && n == 4) {
         if (a[1] >= 32 || a[2] >= 128) return 0;
-        if (a[0] == 1) { ++writes; if (a[2] == badReg) return 0; reg[a[1]][a[2]] = a[3]; }
+        if (a[0] == 1) {
+            ++writes;
+            if (a[2] == badReg) {
+                if (dropSpiWriteAck > 0) { --dropSpiWriteAck; reg[a[1]][a[2]] = a[3]; }
+                return 0;
+            }
+            reg[a[1]][a[2]] = a[3];
+        }
         if (a[0] == 2 && badRead) return 0;
         out[0] = 0xaa; out[1] = a[1]; out[2] = a[2]; out[3] = reg[a[1]][a[2]];
         return 1;
@@ -158,23 +168,62 @@ int main(void) {
     CHECK(writeSetting(2, 3) && readSetting(2, &v) && v == 3);
     CHECK(writeSetting(2, 0));
     w = writes; CHECK(writeSetting(2, 0) && writes == w);
-    badReg = 0x53; CHECK(!writeSetting(2, 2) && reg[7][0x42] == 0x28 && reg[6][0x62] == 1); badReg = -1;
-    CHECK(readSetting(2, &v) && v == 6);
+    /* P1-3: Partial multi-field failure rolls back already-written field (07:42 -> 0x11) */
+    badReg = 0x53; CHECK(!writeSetting(2, 2) && reg[7][0x42] == 0x11 && reg[6][0x62] == 1); badReg = -1;
+    CHECK(readSetting(2, &v) && v == 0);
     CHECK(writeSetting(2, 2)); CHECK(readSetting(2, &v) && v == 2);
     badRead = 1; v = 91; CHECK(!readSetting(2, &v) && v == 91); badRead = 0;
 
     reg[13][0x48] = 0xcc; w = writes; CHECK(readSetting(3, &v) && v == -1);
     CHECK(!writeSetting(3, 1) && reg[13][0x48] == 0xcc && writes == w);
     reg[13][0x48] = 0xfc; CHECK(writeSetting(3, 1) && reg[13][0x48] == 0xfd);
-    reg[5][0x44] = 0x85; reg[6][0x6b] = 0x80;
-    CHECK(writeSetting(4, 2) && reg[5][0x44] == 0xc5 && reg[6][0x6b] == 0xbf);
+    /* CPI downshift (key 4: 05:44 bit 6 only; 06:6B untouched) & Rest deadzone (key 15: 06:6B mask 0x3F) */
+    reg[5][0x44] = 0x85; reg[6][0x6b] = 0xa0;
+    CHECK(readSetting(4, &v) && v == 0 && readSetting(15, &v) && v == 1);
+    CHECK(writeSetting(4, 1) && reg[5][0x44] == 0xc5 && reg[6][0x6b] == 0xa0);
     CHECK(writeSetting(4, 0) && reg[5][0x44] == 0x85 && reg[6][0x6b] == 0xa0);
+    CHECK(!writeSetting(4, 2));
+    CHECK(writeSetting(15, 0) && reg[6][0x6b] == 0x80 && readSetting(15, &v) && v == 0);
+    CHECK(writeSetting(15, 2) && reg[6][0x6b] == 0xbf && readSetting(15, &v) && v == 2);
+    CHECK(writeSetting(15, 1) && reg[6][0x6b] == 0xa0 && readSetting(15, &v) && v == 1);
+    reg[6][0x6b] = 0x95; CHECK(readSetting(15, &v) && v == -1);
+    reg[6][0x6b] = 0xa0;
+    CHECK(!writeSetting(15, 3));
 
-    /* P1-10: Smoothing 0D:4F 0x80 (off) / 0x82 (on) recognition & roundtrip */
-    reg[13][0x4f] = 0x19;
-    CHECK(writeSetting(5, 2) && reg[13][0x4f] == 0x9b && reg[12][0x4d] == 0x90 && readSetting(5, &v) && v == 2);
-    CHECK(writeSetting(5, 1) && reg[13][0x4f] == 0x99 && reg[12][0x4d] == 0x90 && readSetting(5, &v) && v == 1);
-    CHECK(writeSetting(5, 0) && reg[13][0x4f] == 0x99 && reg[12][0x4d] == 0x02 && readSetting(5, &v) && v == 0);
+    /* Paired Landing Smoothing (key 5: 0C:4D + 18:54) & High-DPI Smoothing (key 16: 0D:4F mask 0x83) */
+    reg[12][0x4d] = 0x02; reg[24][0x54] = 0x90;
+    CHECK(readSetting(5, &v) && v == -1);
+    CHECK(writeSetting(5, 0) && reg[12][0x4d] == 0x02 && reg[24][0x54] == 0x02 && readSetting(5, &v) && v == 0);
+    /* P1-3: Second register (18:54) failure rolls back first register (0C:4D) cleanly */
+    badReg = 0x54; CHECK(!writeSetting(5, 1) && !lastPresetRollbackFailed() && reg[12][0x4d] == 0x02 && reg[24][0x54] == 0x02); badReg = -1;
+    CHECK(readSetting(5, &v) && v == 0);
+    /* P1-3: Forward write takes effect on 18:54 (drops ACK once); rollback write also drops ACK once -> readback still verifies restored */
+    badReg = 0x54; dropSpiWriteAck = 2;
+    CHECK(!writeSetting(5, 1) && !lastPresetRollbackFailed() && reg[12][0x4d] == 0x02 && reg[24][0x54] == 0x02);
+    badReg = -1; dropSpiWriteAck = 0;
+    CHECK(readSetting(5, &v) && v == 0);
+    /* P1-3: Forward write takes effect on 18:54 (drops ACK once), rollback write truly fails -> lastPresetRollbackFailed() reports 1, clear resets it */
+    badReg = 0x54; dropSpiWriteAck = 1;
+    CHECK(!writeSetting(5, 1) && lastPresetRollbackFailed() && reg[12][0x4d] == 0x02 && reg[24][0x54] == 0x04);
+    clearPresetRollbackFailed();
+    CHECK(!lastPresetRollbackFailed());
+    badReg = -1; dropSpiWriteAck = 0;
+    reg[24][0x54] = 0x02;
+    CHECK(writeSetting(5, 1) && reg[12][0x4d] == 0x04 && reg[24][0x54] == 0x04 && readSetting(5, &v) && v == 1);
+    CHECK(writeSetting(5, 2) && reg[12][0x4d] == 0x90 && reg[24][0x54] == 0x90 && readSetting(5, &v) && v == 2);
+    CHECK(writeSetting(5, 3) && reg[12][0x4d] == 0x10 && reg[24][0x54] == 0x10 && readSetting(5, &v) && v == 3);
+    CHECK(!writeSetting(5, 4));
+
+    reg[13][0x4f] = 0x18;
+    CHECK(readSetting(16, &v) && v == 0);
+    CHECK(writeSetting(16, 1) && reg[13][0x4f] == 0x98 && readSetting(16, &v) && v == 1);
+    CHECK(writeSetting(16, 2) && reg[13][0x4f] == 0x99 && readSetting(16, &v) && v == 2);
+    CHECK(writeSetting(16, 3) && reg[13][0x4f] == 0x9a && readSetting(16, &v) && v == 3);
+    CHECK(writeSetting(16, 0) && reg[13][0x4f] == 0x18 && readSetting(16, &v) && v == 0);
+    reg[13][0x4f] = 0x1b; CHECK(readSetting(16, &v) && v == -1);
+    reg[13][0x4f] = 0x9b; CHECK(readSetting(16, &v) && v == -1);
+    reg[13][0x4f] = 0x18;
+    CHECK(!writeSetting(16, 4));
 
     CHECK(readSetting(1, &v) && v == 1);
     CHECK(!readSetting(10, &v)); CHECK(writeSetting(10, (26 << 8) | 25)); CHECK(readSetting(1, &v) && v == 3);
@@ -209,9 +258,18 @@ int main(void) {
     CHECK(!writeSetting(14, 4));
     CHECK(readCharging(&v) && v == 1);
     CHECK(readReceiverConn(&v) && v == 1);
+    CHECK(readReceiverSlots(&v) && v == 3);
+    {
+        B sv[8] = {0};
+        CHECK(readReceiverSlotVersions(sv) && sv[0] == 1 && sv[1] == 15 && sv[4] == 1 && sv[5] == 14);
+    }
 
     pid = 0xc0;
-    CHECK(!readSetting(14, &v) && !readWirelessRateStored(&v));
+    CHECK(!readSetting(14, &v) && !readWirelessRateStored(&v) && !readReceiverSlots(&v));
+    {
+        B sv[8] = {0};
+        CHECK(!readReceiverSlotVersions(sv));
+    }
     CHECK(!writeSetting(0, 8000)); CHECK(writeSetting(0, 125) && rates[0] == 8);
 
     /* Stages & standalone active stage (04:80 / 04:00) */
@@ -228,6 +286,13 @@ int main(void) {
     /* P1-09: writeActiveStage must refuse blind write if baseline read fails */
     badCmd = 0x80; w = writes; CHECK(!writeActiveStage(2) && writes == w); badCmd = -1;
     activeStage = 1; stages[1] = 1;
+    /* P2-4: stagesValid rejects DPI < 100 */
+    {
+        B badTbl[38];
+        memcpy(badTbl, stages, 38);
+        badTbl[4] = 0; badTbl[5] = 50;
+        CHECK(!writeStages(stages, badTbl));
+    }
 
     CHECK(readStages(prev)); memcpy(d, prev, 38); d[1] = 2; CHECK(writeStages(prev, d) && stages[1] == 2); CHECK(!writeStages(prev, d));
     CHECK(readStages(prev)); memcpy(d, prev, 38); ++d[8]; CHECK(!writeStages(prev, d)); d[8]--; d[1] = 6; CHECK(!writeStages(prev, d));

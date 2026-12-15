@@ -15,7 +15,7 @@ static int stagesValid(const Byte t[38])
     if (t[0] != 1 || n < 1 || n > 5 || t[1] < 1 || t[1] > n) return 0;
     for (i = 0; i < n; ++i) {
         int o = 3 + 7 * i, x = be16(t + o + 1), y = be16(t + o + 3);
-        if (t[o] != i + 1 || x < 1 || x > 35000 || y < 1 || y > 35000) return 0;
+        if (t[o] != i + 1 || x < 100 || x > 35000 || y < 100 || y > 35000) return 0;
     }
     return 1;
 }
@@ -141,8 +141,10 @@ static int spi(int op, int bank, int reg, int val, int *outVal)
 typedef struct { Byte bank, reg, mask; } Field;
 static const Field fpsFields[] = {{7, 0x42, 255}, {6, 0x53, 255}, {6, 0x62, 255}};
 static const Field syncField[] = {{13, 0x48, 1}};
-static const Field downFields[] = {{5, 0x44, 0x40}, {6, 0x6b, 0x3f}};
-static const Field smoothFields[] = {{12, 0x4d, 255}, {13, 0x4f, 0x82}};
+static const Field downField[] = {{5, 0x44, 0x40}};
+static const Field landingFields[] = {{12, 0x4d, 255}, {24, 0x54, 255}};
+static const Field deadzoneField[] = {{6, 0x6b, 0x3f}};
+static const Field highDpiField[] = {{13, 0x4f, 0x83}};
 
 /* First 4 indices preserve existing profile indices.
    Indices 4..7 match all 14 Dev2 runtime mode tables directly. */
@@ -151,14 +153,25 @@ static const Byte fpsValues[FPS_PRESET_COUNT][3] = {
     {0x14, 2, 2}, {0x25, 1, 1}, {0x28, 1, 1}, {0x28, 2, 1}
 };
 static const Byte syncValues[][3] = {{0, 0, 0}, {1, 0, 0}};
-static const Byte downValues[][3] = {{0, 0x20, 0}, {0x40, 0x20, 0}, {0x40, 0x3f, 0}};
-static const Byte smoothValues[][3] = {{2, 0x80, 0}, {0x90, 0x80, 0}, {0x90, 0x82, 0}};
+static const Byte downValues[][3] = {{0, 0, 0}, {0x40, 0, 0}};
+static const Byte landingValues[][3] = {{0x02, 0x02, 0}, {0x04, 0x04, 0}, {0x90, 0x90, 0}, {0x10, 0x10, 0}};
+static const Byte deadzoneValues[][3] = {{0x00, 0, 0}, {0x20, 0, 0}, {0x3f, 0, 0}};
+static const Byte highDpiValues[][3] = {{0x00, 0, 0}, {0x80, 0, 0}, {0x81, 0, 0}, {0x82, 0, 0}};
 
 typedef struct { const Field *fields; const Byte (*values)[3]; int n, m; } Preset;
 static const Preset presets[] = {
     {fpsFields, fpsValues, 3, FPS_PRESET_COUNT}, {syncField, syncValues, 1, 2},
-    {downFields, downValues, 2, 3}, {smoothFields, smoothValues, 2, 3}
+    {downField, downValues, 1, 2}, {landingFields, landingValues, 2, 4},
+    {deadzoneField, deadzoneValues, 1, 3}, {highDpiField, highDpiValues, 1, 4}
 };
+
+static const Preset *presetForKey(int key)
+{
+    if (key >= 2 && key <= 5) return &presets[key - 2];
+    if (key == 15) return &presets[4];
+    if (key == 16) return &presets[5];
+    return NULL;
+}
 
 static int readFields(const Preset *p, int raw[3])
 {
@@ -180,24 +193,70 @@ static int presetIndex(const Preset *p, const int *raw)
     return -1;
 }
 
+static int presetRollbackFailed = 0;
+
+int lastPresetRollbackFailed(void)
+{
+    return presetRollbackFailed;
+}
+
+void clearPresetRollbackFailed(void)
+{
+    presetRollbackFailed = 0;
+}
+
+static int rollbackPresetFields(const Preset *p, int count, const int orig[3], const int written[3], const int wrote[3])
+{
+    int j, cur, allRestored = 1;
+    for (j = count - 1; j >= 0; --j) {
+        const Field *f = &p->fields[j];
+        if (!wrote[j]) continue;
+        /* Only revert if the register still holds the exact value we attempted to write. */
+        if (!spi(2, f->bank, f->reg, 0, &cur)) { allRestored = 0; continue; }
+        if (cur == orig[j]) continue;
+        if (cur != written[j]) { allRestored = 0; continue; }
+        /* Always read back after rollback write, even if the rollback ACK was lost. */
+        spi(1, f->bank, f->reg, orig[j], &cur);
+        if (!spi(2, f->bank, f->reg, 0, &cur) || cur != orig[j]) {
+            allRestored = 0;
+        }
+    }
+    return allRestored;
+}
+
 static int applyPreset(const Preset *p, int v)
 {
-    int raw[3], i, observed, desired;
+    int raw[3], orig[3] = {0}, written[3] = {0}, wrote[3] = {0};
+    int i, observed, desired;
+    presetRollbackFailed = 0;
     if (v < 0 || v >= p->m || !readFields(p, raw)) return 0;
     for (i = 0; i < p->n; ++i) {
         const Field *f = &p->fields[i];
-        if (!spi(2, f->bank, f->reg, 0, &observed)) return 0;
+        if (!spi(2, f->bank, f->reg, 0, &observed)) {
+            if (!rollbackPresetFields(p, i, orig, written, wrote)) presetRollbackFailed = 1;
+            readFields(p, raw);
+            return 0;
+        }
+        orig[i] = observed;
         /* The separate 0xCC special-state path has no confirmed on encoding. */
         if (f == syncField && (observed & 0xfe) != 0xfc) return 0;
         desired = (observed & ~f->mask) | p->values[v][i];
         if (desired == observed) continue;
+        written[i] = desired;
+        wrote[i] = 1;
         if (!spi(1, f->bank, f->reg, desired, &observed) ||
             !spi(2, f->bank, f->reg, 0, &observed) || observed != desired) {
+            if (!rollbackPresetFields(p, i + 1, orig, written, wrote)) presetRollbackFailed = 1;
             readFields(p, raw);
             return 0;
         }
     }
-    return readFields(p, raw) && presetIndex(p, raw) == v;
+    if (!readFields(p, raw) || presetIndex(p, raw) != v) {
+        if (!rollbackPresetFields(p, p->n, orig, written, wrote)) presetRollbackFailed = 1;
+        readFields(p, raw);
+        return 0;
+    }
+    return 1;
 }
 
 static int readWirelessRate(int selector, int *result)
@@ -323,6 +382,22 @@ static int sensorNative(int key, int selector, int *v)
     return 1;
 }
 
+int readReceiverSlots(int *bitmap)
+{
+    Byte a[1] = {0}, out[80];
+    if (!bitmap || !receiverCommand(0, 0xba, a, 1, out)) return 0;
+    *bitmap = out[0];
+    return 1;
+}
+
+int readReceiverSlotVersions(Byte ver[8])
+{
+    Byte a[8] = {0}, out[80];
+    if (!ver || !receiverCommand(0, 0x93, a, 8, out)) return 0;
+    memcpy(ver, out, 8);
+    return 1;
+}
+
 static int readReceiverLed(int *v)
 {
     Byte a[1] = {0}, out[80];
@@ -356,8 +431,8 @@ int readSetting(int key, int *v)
     }
     if (key == 0) return polling(0, 0, v);
     if (key == 1 || key == 10) return readLod(key, v);
-    if (key >= 2 && key <= 5) {
-        const Preset *p = &presets[key - 2];
+    if (presetForKey(key)) {
+        const Preset *p = presetForKey(key);
         if (!readFields(p, raw)) return 0;
         *v = presetIndex(p, raw);
         return 1;
@@ -383,7 +458,7 @@ int writeSetting(int key, int v)
                spi(2, 0, reg, 0, &check) && check == next;
     }
     if (key == 1 || key == 10) return setLod(key, v);
-    if (key >= 2 && key <= 5) return applyPreset(&presets[key - 2], v);
+    if (presetForKey(key)) return applyPreset(presetForKey(key), v);
     if (!readSetting(key, &old)) return 0;
     if (key == 6 || key == 7 || key == 11) {
         if ((key == 6 && (v < 0 || v > 1)) || (key == 7 && (v < -44 || v > 44)) ||

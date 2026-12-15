@@ -25,9 +25,9 @@ if (Test-Path -LiteralPath $Compiler -PathType Leaf) {
 
 $name = [IO.Path]::GetFileNameWithoutExtension($cc)
 if ($name -eq 'tcc') {
-    $gui = '-Wl,-subsystem=gui'
+    $gui = @('-Wl,-subsystem=gui')
 } elseif ($name -match '(^|-)gcc(-[0-9.]+)?$') {
-    $gui = '-mwindows'
+    $gui = @('-mwindows', '-Os', '-s')
 } else {
     throw "Unsupported compiler: $name. Use x64 tcc or MinGW gcc."
 }
@@ -61,9 +61,15 @@ try {
         if ($test.ExitCode -ne 0) { throw "UI selftest failed ($language, exit $($test.ExitCode))." }
         Write-Output "PASS --selftest $language (offline)"
     }
-    Move-Item -LiteralPath $candidate -Destination (Join-Path $PSScriptRoot 'ViperConfig.exe') -Force
-    $h = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'ViperConfig.exe') -Algorithm SHA256).Hash
-    Write-Output "BUILT AMD64 ViperConfig.exe SHA256=$h"
+    $exePath = Join-Path $PSScriptRoot 'ViperConfig.exe'
+    Move-Item -LiteralPath $candidate -Destination $exePath -Force
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $h = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($exePath))).Replace('-', '')
+    } finally {
+        $sha.Dispose()
+    }
+    Write-Output "BUILT AMD64 ViperConfig.exe SHA256=$h ($((Get-Item -LiteralPath $exePath).Length) B)"
 } finally {
     foreach ($file in $testExe, $candidate) {
         if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }

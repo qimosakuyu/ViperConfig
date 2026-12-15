@@ -153,8 +153,8 @@ static void layoutAdvanced(void)
 {
     const int ids[] = {202, 203, 204, 205, 206, 212};
     LPCWSTR en[] = {L"Sensor FPS", L"Motion Sync", L"CPI downshift",
-        L"Smoothing", L"Dynamic sensitivity", L"Sensitivity curve"};
-    LPCWSTR zh[] = {L"传感器帧率", L"动作同步", L"CPI 降档", L"平滑处理", L"动态灵敏度", L"灵敏度曲线"};
+        L"Landing smooth", L"Dynamic sensitivity", L"Sensitivity curve"};
+    LPCWSTR zh[] = {L"传感器帧率", L"动作同步", L"CPI 降档", L"落地平滑", L"动态灵敏度", L"灵敏度曲线"};
     int i;
     for (i = 0; i < 6; ++i) {
         int y = 121 + i * 26;
@@ -165,18 +165,22 @@ static void layoutAdvanced(void)
     layoutLabel(1, -1, layoutText(L"Threshold", L"起效阈值"), 238, 250, 50, 12);
     layoutEdit(1, 218, 290, 247, 46, 0);
     layoutButton(1, 219, layoutText(L"Reset", L"重置曲线"), 344, 247, 70, 16);
-    layoutLabel(1, -1, layoutText(L"Sensor angle", L"传感器角度档位"), 30, 281, 105, 12);
-    layoutEdit(1, 207, 142, 278, 52, 1);
-    layoutLabel(1, -1, layoutText(L"Wireless sleep (s)", L"无线休眠（秒）"), 30, 311, 105, 12);
-    layoutEdit(1, 208, 142, 308, 52, 0);
-    layoutLabel(1, -1, layoutText(L"Low battery (%)", L"低电量阈值 (%)"), 30, 340, 105, 12);
-    layoutEdit(1, 209, 142, 337, 52, 0);
-    layoutLabel(1, -1, layoutText(L"Angle snapping", L"直线修正"), 225, 281, 96, 12);
-    layoutCombo(1, 213, 325, 278, 86);
-    layoutLabel(1, -1, layoutText(L"Prevent sleep", L"禁止传感器休眠"), 225, 311, 96, 12);
-    layoutCombo(1, 214, 325, 308, 86);
-    layoutLabel(1, -1, layoutText(L"Receiver LED", L"接收器灯效"), 225, 340, 96, 12);
-    layoutCombo(1, 216, 325, 337, 86);
+    layoutLabel(1, -1, layoutText(L"Sensor angle", L"传感器角度档位"), 30, 278, 105, 12);
+    layoutEdit(1, 207, 142, 275, 52, 1);
+    layoutLabel(1, -1, layoutText(L"Wireless sleep (s)", L"无线休眠（秒）"), 30, 303, 105, 12);
+    layoutEdit(1, 208, 142, 300, 52, 0);
+    layoutLabel(1, -1, layoutText(L"Low battery (%)", L"低电量阈值 (%)"), 30, 328, 105, 12);
+    layoutEdit(1, 209, 142, 325, 52, 0);
+    layoutLabel(1, -1, layoutText(L"Rest deadzone", L"静止死区"), 30, 353, 82, 12);
+    layoutCombo(1, 220, 114, 350, 96);
+    layoutLabel(1, -1, layoutText(L"Angle snapping", L"直线修正"), 225, 278, 96, 12);
+    layoutCombo(1, 213, 325, 275, 86);
+    layoutLabel(1, -1, layoutText(L"Prevent sleep", L"禁止传感器休眠"), 225, 303, 96, 12);
+    layoutCombo(1, 214, 325, 300, 86);
+    layoutLabel(1, -1, layoutText(L"Receiver LED", L"接收器灯效"), 225, 328, 96, 12);
+    layoutCombo(1, 216, 325, 325, 86);
+    layoutLabel(1, -1, layoutText(L"High-DPI smooth", L"高 DPI 平滑"), 225, 353, 96, 12);
+    layoutCombo(1, 221, 325, 350, 86);
 }
 
 static void layoutButtons(void)
