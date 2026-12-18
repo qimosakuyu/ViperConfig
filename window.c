@@ -18,6 +18,51 @@ typedef struct {
 
 static SavedDraft savedDraft;
 
+static void reconcileSavedDraftAfterImport(void) {
+    SavedDraft prev = savedDraft;
+    int i, any = 0;
+    if (!prev.active || wcscmp(prev.devicePath, selectedPath) != 0) return;
+    memset(&savedDraft, 0, sizeof savedDraft);
+    lstrcpynW(savedDraft.devicePath, selectedPath, 512);
+    if (prev.hasStageDraft && !state.stagesOK) {
+        savedDraft.hasStageDraft = 1;
+        savedDraft.keepActive = prev.keepActive;
+        savedDraft.keepCount = prev.keepCount;
+        savedDraft.keepActiveDirty = prev.keepActiveDirty;
+        memcpy(savedDraft.keepStageDirty, prev.keepStageDirty, sizeof savedDraft.keepStageDirty);
+        memcpy(savedDraft.stageEdits, prev.stageEdits, sizeof savedDraft.stageEdits);
+        any = 1;
+    }
+    for (i = 0; i < KEYS; i++) {
+        if (prev.keepMarks[i] && needsSensorHook(i) &&
+            (state.hook != 1 || !state.valid[i])) {
+            savedDraft.keepMarks[i] = 1;
+            savedDraft.keyVal[i] = prev.keyVal[i];
+            any = 1;
+        }
+    }
+    for (i = 0; i < 4; i++) {
+        if (prev.keepThreshDirty[i] && !state.threshOK[i]) {
+            savedDraft.keepThreshDirty[i] = 1;
+            savedDraft.keepThresh[i] = prev.keepThresh[i];
+            any = 1;
+        }
+    }
+    if (prev.hasCurveDraft && !state.customCurveOK) {
+        savedDraft.hasCurveDraft = 1;
+        memcpy(savedDraft.keepCurve, prev.keepCurve, sizeof savedDraft.keepCurve);
+        any = 1;
+    }
+    if (prev.hasMapDraft && (!state.mapOK[0] || !state.mapOK[1])) {
+        savedDraft.hasMapDraft = 1;
+        savedDraft.keepMapLayer = prev.keepMapLayer;
+        savedDraft.keepMapTargetId = prev.keepMapTargetId;
+        savedDraft.keepMapDonorId = prev.keepMapDonorId;
+        any = 1;
+    }
+    savedDraft.active = any;
+}
+
 static void prepareReconnectDraftJob(Job *j) {
     if (savedDraft.active && savedDraft.hasMapDraft && savedDraft.devicePath[0]) {
         j->needReadMapping = 1;
@@ -628,6 +673,24 @@ static void handleControl(int id, int event) {
             inputsChanged();
             return;
         }
+        if (id == 220 && choice(220) >= DEADZONE_PRESET_COUNT) {
+            /* Unlisted rest deadzone is read-only: revert to original preset if one existed. */
+            if (state.valid[15] && state.value[15] >= 0) {
+                rendering = 1; choose(220, state.value[15]); rendering = 0;
+            }
+            marks[15] = 0;
+            inputsChanged();
+            return;
+        }
+        if (id == 221 && choice(221) >= HIGHDPI_PRESET_COUNT) {
+            /* Unlisted high-DPI smooth is read-only: revert to original preset if one existed. */
+            if (state.valid[16] && state.value[16] >= 0) {
+                rendering = 1; choose(221, state.value[16]); rendering = 0;
+            }
+            marks[16] = 0;
+            inputsChanged();
+            return;
+        }
         marks[key] = 1;
         if (id == 212) syncCurveControlsForMode();
         if (id == 201) {
@@ -727,6 +790,15 @@ static int simulateResetFpsRead(int key, int *value) {
     return 1;
 }
 
+static int simulateResetMultiSensorRead(int key, int *value) {
+    if (key == 2) { *value = 6; return 1; }
+    if (key == 5) { *value = 2; return 1; }
+    if (key == 15) { *value = 1; return 1; }
+    if (key == 16) { *value = 1; return 1; }
+    *value = state.value[key];
+    return 1;
+}
+
 static int testCompatibility(void) {
     Snapshot saved = state; int savedLanguage = zh, ok;
     unsigned nativeMask = ((1u << KEYS) - 1u) & ~((1u << 2) | (1u << 3) | (1u << 4) | (1u << 5) | (1u << 12) | (1u << 13) | (1u << 15) | (1u << 16));
@@ -778,9 +850,12 @@ static int testProfileRoundtrip(void) {
     if (!importProfileFromFile(path, &skipped, &skippedOpt) || !curveDirty ||
         memcmp(pendingCurve, nonlinear, sizeof nonlinear) != 0) goto out;
 
-    /* P1-04: Unread curve skips imported curve cleanly and does not emit fake curve on export */
+    /* P1-04: Unread curve skips imported curve cleanly, refuses overwriting backup with curve (P1-01),
+       and does not emit fake curve on new-file export */
     state.customCurveOK = 0; render();
     if (!importProfileFromFile(path, &skipped, &skippedOpt) || !skippedOpt || curveDirty) goto out;
+    if (exportProfileToFile(path) != -2) goto out;
+    DeleteFileW(path);
     if (exportProfileToFile(path) != 1) goto out;
     state = saved;
     for (i = 0; i < CURVE_POINTS; i++) state.customCurve[i] = 2.0f;
@@ -852,6 +927,261 @@ static int testProfileRoundtrip(void) {
     state = saved; state.hook = -1; state.valid[4] = state.valid[5] = state.valid[15] = state.valid[16] = 0; render();
     if (!importProfileFromFile(path, &skipped, &skippedOpt) || !skipped ||
         !collect() || !job.changed[8] || job.changed[4] || job.changed[5] || job.changed[15] || job.changed[16]) goto out;
+
+    /* P1-01 regression (T08): Incomplete sensor/threshold/unlisted/V1 snapshot must NOT overwrite existing backup */
+    {
+        wchar_t auxPath[MAX_PATH];
+        formatArray(auxPath, L"%lsviper-selftest-aux-%lu.v3p", dir, (unsigned long)GetCurrentProcessId());
+        DeleteFileW(path);
+        state = saved; state.value[5] = 3; state.value[15] = 0; state.value[16] = 2; render();
+        if (exportProfileToFile(path) != 1) goto out;
+        state.valid[5] = 0; render();
+        if (exportProfileToFile(path) != -2) goto out;
+        state.valid[5] = 1; state.valid[15] = 0; render();
+        if (exportProfileToFile(path) != -2) goto out;
+        state.valid[15] = 1; state.valid[16] = 0; render();
+        if (exportProfileToFile(path) != -2) goto out;
+        state.valid[16] = 1; state.value[5] = -1; render();
+        if (exportProfileToFile(path) != -2) goto out;
+        state.value[5] = 3; state.value[15] = -1; render();
+        if (exportProfileToFile(path) != -2) goto out;
+        state.value[15] = 0; state.value[16] = -1; render();
+        if (exportProfileToFile(path) != -2) goto out;
+        state.value[16] = 2; state.threshOK[2] = 0; render();
+        if (exportProfileToFile(path) != -2) goto out;
+        state.threshOK[2] = 1; state.valid[14] = 0; render(); /* wireless missing key 14 -> refuse */
+        if (exportProfileToFile(path) != -2) goto out;
+        state.valid[14] = 1; state.hook = -1;
+        state.valid[2] = state.valid[3] = state.valid[4] = state.valid[5] = 0;
+        state.valid[12] = state.valid[13] = state.valid[15] = state.valid[16] = 0;
+        render();
+        if (exportProfileToFile(path) != -2) goto out;
+        /* Wired mode (pid=0xc0) legitimately omits key 14 when overwriting backup that contained Setting 14 */
+        CopyFileW(path, auxPath, FALSE);
+        state = saved; state.pid = 0xc0; state.valid[14] = 0; render();
+        if (exportProfileToFile(auxPath) != 1) { DeleteFileW(auxPath); goto out; }
+        /* Existing V1 backup with Setting 4 2 / Setting 5 2 requires key 15 & 16 to overwrite */
+        f = _wfopen(auxPath, L"wb");
+        if (!f) { DeleteFileW(auxPath); goto out; }
+        fprintf(f, "ViperProfile 1\nStages 0 0\nSetting 4 2\nSetting 5 2\n");
+        fclose(f);
+        state = saved; state.valid[15] = 0; render();
+        if (exportProfileToFile(auxPath) != -2) { DeleteFileW(auxPath); goto out; }
+        state = saved; state.valid[16] = 0; render();
+        if (exportProfileToFile(auxPath) != -2) { DeleteFileW(auxPath); goto out; }
+        state = saved; render();
+        if (exportProfileToFile(auxPath) != 1) { DeleteFileW(auxPath); goto out; }
+        DeleteFileW(auxPath);
+    }
+    /* Verify old full backup remained completely intact */
+    state = saved; render();
+    if (!importProfileFromFile(path, &skipped, &skippedOpt) ||
+        !collect() || !job.changed[5] || job.desired[5] != 3 ||
+        !job.changed[15] || job.desired[15] != 0 ||
+        !job.changed[16] || job.desired[16] != 2) goto out;
+    state = saved; clearChanges(); render();
+
+    /* P1-02 regression (T07): Import clears all non-dormant savedDraft items (even those omitted from file & key 10),
+       preserves truly dormant drafts, and leaves savedDraft intact on failed import */
+    state = saved; state.value[15] = 1; state.value[16] = 0; state.mapOK[0] = 0; render();
+    memset(&savedDraft, 0, sizeof savedDraft);
+    savedDraft.active = 1;
+    lstrcpynW(savedDraft.devicePath, selectedPath, 512);
+    savedDraft.keepMarks[15] = 1; savedDraft.keyVal[15] = 2;
+    savedDraft.keepMarks[16] = 1; savedDraft.keyVal[16] = 3;
+    savedDraft.keepMarks[2] = 1; savedDraft.keyVal[2] = 1;
+    savedDraft.keepMarks[8] = 1; lstrcpyW(savedDraft.editText[1], L"777");
+    savedDraft.keepMarks[10] = 1; lstrcpyW(savedDraft.editText[3], L"12"); lstrcpyW(savedDraft.editText[4], L"5");
+    savedDraft.hasStageDraft = 1; savedDraft.keepCount = 3;
+    savedDraft.keepThreshDirty[2] = 1; savedDraft.keepThresh[2] = 22;
+    savedDraft.hasCurveDraft = 1;
+    savedDraft.hasMapDraft = 1; savedDraft.keepMapLayer = 1;
+    savedDraft.keepMapTargetId = state.ids[1][0]; savedDraft.keepMapDonorId = state.ids[1][1];
+    /* Failed import must NOT touch savedDraft */
+    f = _wfopen(path, L"wb");
+    if (!f) goto out;
+    fprintf(f, "ViperProfile 2\nStages 0 0\nSetting 15 99\n");
+    fclose(f);
+    if (importProfileFromFile(path, &skipped, &skippedOpt) != 0 ||
+        !savedDraft.active || !savedDraft.keepMarks[15] || !savedDraft.keepMarks[2] || !savedDraft.hasMapDraft) goto out;
+    /* Successful import clears all non-dormant drafts (including key 2/8/10/stage/thresh/curve), keeps dormant mapDraft */
+    f = _wfopen(path, L"wb");
+    if (!f) goto out;
+    fprintf(f, "ViperProfile 2\nStages 0 0\nSetting 15 0\nSetting 16 1\n");
+    fclose(f);
+    if (importProfileFromFile(path, &skipped, &skippedOpt) != 1 ||
+        savedDraft.keepMarks[15] || savedDraft.keepMarks[16] || savedDraft.keepMarks[2] ||
+        savedDraft.keepMarks[8] || savedDraft.keepMarks[10] || savedDraft.hasStageDraft ||
+        savedDraft.keepThreshDirty[2] || savedDraft.hasCurveDraft ||
+        !savedDraft.hasMapDraft || !savedDraft.active) goto out;
+    /* Simulate real device refresh: none of the superseded non-dormant drafts may resurrect */
+    clearChanges(); render();
+    restoreSavedDraftIfMatching();
+    if (marks[2] || marks[8] || marks[10] || marks[15] || marks[16] || choice(202) != state.value[2]) goto out;
+    /* Truly dormant sensor draft (hook=0) survives native-only import and restores once hook returns */
+    state = saved; state.hook = 0; state.valid[15] = 0; state.valid[16] = 0; render();
+    memset(&savedDraft, 0, sizeof savedDraft);
+    savedDraft.active = 1; lstrcpynW(savedDraft.devicePath, selectedPath, 512);
+    savedDraft.keepMarks[15] = 1; savedDraft.keyVal[15] = 2;
+    savedDraft.keepMarks[8] = 1; lstrcpyW(savedDraft.editText[1], L"888");
+    f = _wfopen(path, L"wb");
+    if (!f) goto out;
+    fprintf(f, "ViperProfile 2\nStages 0 0\nSetting 8 500\n");
+    fclose(f);
+    if (importProfileFromFile(path, &skipped, &skippedOpt) != 1 ||
+        savedDraft.keepMarks[8] || !savedDraft.keepMarks[15] || !savedDraft.active) goto out;
+    state = saved; state.hook = 1; state.valid[15] = 1; state.value[15] = 1; clearChanges(); render();
+    restoreSavedDraftIfMatching();
+    if (!marks[15] || choice(220) != 2 || marks[8]) goto out;
+    /* Importing Setting 1 3 alone (relying on existing valid key 10) also clears stale savedDraft.keepMarks[10] */
+    state = saved; state.valid[10] = 1; state.value[10] = 0x0603; clearChanges(); render();
+    memset(&savedDraft, 0, sizeof savedDraft);
+    savedDraft.active = 1; lstrcpynW(savedDraft.devicePath, selectedPath, 512);
+    savedDraft.keepMarks[10] = 1; lstrcpyW(savedDraft.editText[3], L"12"); lstrcpyW(savedDraft.editText[4], L"5");
+    f = _wfopen(path, L"wb");
+    if (!f) goto out;
+    fprintf(f, "ViperProfile 2\nStages 0 0\nSetting 1 3\n");
+    fclose(f);
+    if (importProfileFromFile(path, &skipped, &skippedOpt) != 1 ||
+        savedDraft.keepMarks[10] || savedDraft.active) goto out;
+    memset(&savedDraft, 0, sizeof savedDraft);
+    state = saved; clearChanges(); render();
+
+    /* P1-03 regression (T06): All-skipped (hook=0/-1, wired key14, unread curve/thresh) returns 2 & preserves edits/draft;
+       zero-field empty profile returns 0 & preserves edits/draft */
+    {
+        int sleepVal = 0;
+        memset(&savedDraft, 0, sizeof savedDraft);
+        savedDraft.active = 1; lstrcpynW(savedDraft.devicePath, selectedPath, 512);
+        savedDraft.keepMarks[2] = 1; savedDraft.keyVal[2] = 1;
+        state = saved; state.hook = 0;
+        state.valid[4] = state.valid[5] = state.valid[15] = state.valid[16] = 0;
+        render();
+        integerText(208, 600); marks[8] = 1;
+        f = _wfopen(path, L"wb");
+        if (!f) goto out;
+        fprintf(f, "ViperProfile 1\nStages 0 0\nSetting 4 2\nSetting 5 2\n");
+        fclose(f);
+        if (importProfileFromFile(path, &skipped, &skippedOpt) != 2 || !skipped || !marks[8] ||
+            !number(208, 0, SLEEP_MAX_SECONDS, &sleepVal) || sleepVal != 600 || !savedDraft.active) goto out;
+        /* hook = -1 */
+        state.hook = -1;
+        f = _wfopen(path, L"wb");
+        if (!f) goto out;
+        fprintf(f, "ViperProfile 2\nStages 0 0\nSetting 15 0\nSetting 16 2\n");
+        fclose(f);
+        if (importProfileFromFile(path, &skipped, &skippedOpt) != 2 || !skipped || !marks[8] ||
+            !number(208, 0, SLEEP_MAX_SECONDS, &sleepVal) || sleepVal != 600 || !savedDraft.active) goto out;
+        /* Wired skipping wireless-only key 14 */
+        state = saved; state.pid = 0xc0; state.valid[14] = 0; render();
+        integerText(208, 600); marks[8] = 1;
+        f = _wfopen(path, L"wb");
+        if (!f) goto out;
+        fprintf(f, "ViperProfile 2\nStages 0 0\nSetting 14 2\n");
+        fclose(f);
+        if (importProfileFromFile(path, &skipped, &skippedOpt) != 2 || !skippedOpt || !marks[8] ||
+            !number(208, 0, SLEEP_MAX_SECONDS, &sleepVal) || sleepVal != 600 || !savedDraft.active) goto out;
+        /* Unread customCurveOK skipping curve-only profile */
+        state = saved; state.customCurveOK = 0; render();
+        integerText(208, 600); marks[8] = 1;
+        f = _wfopen(path, L"wb");
+        if (!f) goto out;
+        fprintf(f, "ViperProfile 2\nStages 0 0\nCustomCurveNodes 100 120 150 200 250\n");
+        fclose(f);
+        if (importProfileFromFile(path, &skipped, &skippedOpt) != 2 || !skippedOpt || !marks[8] ||
+            !number(208, 0, SLEEP_MAX_SECONDS, &sleepVal) || sleepVal != 600 || !savedDraft.active) goto out;
+        /* Unread threshOK[2] skipping threshold-only profile */
+        state = saved; state.threshOK[2] = 0; render();
+        integerText(208, 600); marks[8] = 1;
+        f = _wfopen(path, L"wb");
+        if (!f) goto out;
+        fprintf(f, "ViperProfile 2\nStages 0 0\nCurveThreshold 2 20\n");
+        fclose(f);
+        if (importProfileFromFile(path, &skipped, &skippedOpt) != 2 || !skippedOpt || !marks[8] ||
+            !number(208, 0, SLEEP_MAX_SECONDS, &sleepVal) || sleepVal != 600 || !savedDraft.active) goto out;
+        /* Zero-field empty profile must be rejected (0) without clearing edits or savedDraft */
+        state = saved; render();
+        integerText(208, 600); marks[8] = 1;
+        f = _wfopen(path, L"wb");
+        if (!f) goto out;
+        fprintf(f, "ViperProfile 2\nStages 0 0\n");
+        fclose(f);
+        if (importProfileFromFile(path, &skipped, &skippedOpt) != 0 || !marks[8] ||
+            !number(208, 0, SLEEP_MAX_SECONDS, &sleepVal) || sleepVal != 600 || !savedDraft.active) goto out;
+        memset(&savedDraft, 0, sizeof savedDraft);
+    }
+    state = saved; clearChanges(); render();
+
+    /* P2-01 regression: Reject -1 & placeholder preset indices even when current snapshot holds -1 */
+    {
+        static const char *badProfiles[] = {
+            "ViperProfile 2\nStages 0 0\nSetting 5 -1\n",
+            "ViperProfile 2\nStages 0 0\nSetting 15 -1\n",
+            "ViperProfile 2\nStages 0 0\nSetting 16 -1\n",
+            "ViperProfile 2\nStages 0 0\nSetting 5 4\n",
+            "ViperProfile 2\nStages 0 0\nSetting 15 3\n",
+            "ViperProfile 2\nStages 0 0\nSetting 16 4\n"
+        };
+        int bi;
+        state = saved; state.value[5] = -1; state.value[15] = -1; state.value[16] = -1; render();
+        for (bi = 0; bi < 6; bi++) {
+            f = _wfopen(path, L"wb");
+            if (!f) goto out;
+            fputs(badProfiles[bi], f);
+            fclose(f);
+            if (importProfileFromFile(path, &skipped, &skippedOpt) != 0) goto out;
+        }
+    }
+    state = saved; clearChanges(); render();
+
+    /* T05 regression: V1 containing only Setting 4 2 migrates key 4 & 15 without touching key 5 or 16 */
+    state = saved; state.value[4] = 0; state.value[5] = 0; state.value[15] = 1; state.value[16] = 0; render();
+    f = _wfopen(path, L"wb");
+    if (!f) goto out;
+    fprintf(f, "ViperProfile 1\nStages 0 0\nSetting 4 2\n");
+    fclose(f);
+    if (importProfileFromFile(path, &skipped, &skippedOpt) != 1 || skipped || skippedOpt ||
+        !collect() || !job.changed[4] || job.desired[4] != 1 ||
+        !job.changed[15] || job.desired[15] != 2 || job.changed[5] || job.changed[16]) goto out;
+    state = saved; clearChanges(); render();
+
+    /* T04 regression: Full 17-key ViperProfile 2 roundtrip (0..16 + stages + 4 thresholds + 250-point curve) */
+    {
+        static const int want[KEYS] = {4000, 3, 1, 1, 0, 3, 1, -12, 900, 25, 0x0B04, 3, 1, 0, 2, 2, 3};
+        static const int wantTh[4] = {5, 12, 24, 33};
+        static const int wantDpi[3][2] = {{450, 500}, {850, 900}, {1650, 1700}};
+        int k;
+        DeleteFileW(path);
+        state = saved;
+        for (k = 0; k < KEYS; k++) { state.valid[k] = 1; state.value[k] = want[k]; }
+        state.table[2] = 3; state.table[1] = 2; state.activeStage = 2;
+        for (k = 0; k < 3; k++) {
+            putStage(state.table, k, 0, wantDpi[k][0]);
+            putStage(state.table, k, 1, wantDpi[k][1]);
+        }
+        for (k = 0; k < 4; k++) { state.threshOK[k] = 1; state.thresh[k] = wantTh[k]; }
+        memcpy(state.customCurve, nonlinear, sizeof nonlinear);
+        state.customCurveOK = 1;
+        render();
+        if (exportProfileToFile(path) != 1) goto out;
+        state = saved; clearChanges(); render();
+        if (importProfileFromFile(path, &skipped, &skippedOpt) != 1 || skipped || skippedOpt || !collect()) goto out;
+        if (!job.stagesChanged || job.activeOnly || job.desiredTable[2] != 3 || job.desiredTable[1] != 2) goto out;
+        for (k = 0; k < 3; k++) {
+            if (stageValue(job.desiredTable, k, 0) != wantDpi[k][0] ||
+                stageValue(job.desiredTable, k, 1) != wantDpi[k][1]) goto out;
+        }
+        if (choice(201) != 3 || !job.changed[10] || job.desired[10] != want[10]) goto out;
+        for (k = 0; k < KEYS; k++) {
+            if (k == 1 || k == 10) continue;
+            if (!job.changed[k] || job.desired[k] != want[k]) goto out;
+        }
+        for (k = 0; k < 4; k++) {
+            if (!job.threshChanged[k] || job.desiredThresh[k] != wantTh[k]) goto out;
+        }
+        if (!job.curveChanged || memcmp(job.desiredCurve, nonlinear, sizeof nonlinear) != 0) goto out;
+    }
+    state = saved; clearChanges(); render();
 
     /* CRLF legacy ViperProfile 1: 5-node curve + wired skip LED (key 14) + legacy key 4=2 (from 0) & key 5=2 */
     state = saved; state.value[4] = 0; state.value[5] = 0; state.value[15] = 1; state.value[16] = 0;
@@ -1265,6 +1595,71 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE prev, LPSTR commandLine, int sh
         }
         state.value[16] = 0; state.value[5] = 0;
         clearChanges(); state.value[2] = 4; render();
+        /* T01: DPI change resets keys 2/5/15/16 -> all four rescheduled with original targets */
+        state.value[2] = 4; state.value[5] = 3; state.value[15] = 0; state.value[16] = 2;
+        clearChanges(); render();
+        integerText(420, 1234);
+        if (!collect() || !job.stagesChanged ||
+            job.changed[2] || job.changed[5] || job.changed[15] || job.changed[16]) return 138;
+        if (!reconcileSensorTargetsAfterModeChange(simulateResetMultiSensorRead) ||
+            !job.changed[2] || job.desired[2] != 4 ||
+            !job.changed[5] || job.desired[5] != 3 ||
+            !job.changed[15] || job.desired[15] != 0 ||
+            !job.changed[16] || job.desired[16] != 2) return 138;
+        /* T02: Polling rate change resets keys 5/15/16 -> all three rescheduled */
+        clearChanges(); render();
+        choose(200, 6); handleControl(200, CBN_SELCHANGE); /* 8000 Hz */
+        if (!collect() || !job.changed[0] || job.stagesChanged) return 139;
+        if (!reconcileSensorTargetsAfterModeChange(simulateResetMultiSensorRead) ||
+            !job.changed[5] || job.desired[5] != 3 ||
+            !job.changed[15] || job.desired[15] != 0 ||
+            !job.changed[16] || job.desired[16] != 2) return 139;
+        /* T03 + P2-02: Unlisted (-1) keys 5/15/16 display read-only placeholder, never guess/overwrite on DPI change,
+           and manual placeholder selection reverts cleanly */
+        state.value[5] = -1; state.value[15] = -1; state.value[16] = -1;
+        clearChanges(); render();
+        if (choice(205) != LANDING_PRESET_COUNT ||
+            choice(220) != DEADZONE_PRESET_COUNT ||
+            choice(221) != HIGHDPI_PRESET_COUNT) return 143;
+        integerText(420, 1234);
+        if (!collect() || job.hasTarget[5] || job.hasTarget[15] || job.hasTarget[16] ||
+            job.changed[5] || job.changed[15] || job.changed[16]) return 140;
+        if (!reconcileSensorTargetsAfterModeChange(simulateResetMultiSensorRead) ||
+            job.changed[5] || job.changed[15] || job.changed[16]) return 140;
+        state.value[5] = 0; state.value[15] = 1; state.value[16] = 2;
+        clearChanges(); render();
+        choose(220, DEADZONE_PRESET_COUNT); handleControl(220, CBN_SELCHANGE);
+        choose(221, HIGHDPI_PRESET_COUNT); handleControl(221, CBN_SELCHANGE);
+        if (choice(220) != 1 || marks[15] || choice(221) != 2 || marks[16]) return 143;
+        /* T09: Language roundtrip preserves pending edits & targets for keys 5, 15, 16 */
+        state.value[5] = 0; state.value[15] = 1; state.value[16] = 0;
+        clearChanges(); render();
+        choose(205, 3); handleControl(205, CBN_SELCHANGE);
+        choose(220, 0); handleControl(220, CBN_SELCHANGE);
+        choose(221, 2); handleControl(221, CBN_SELCHANGE);
+        handleControl(103, BN_CLICKED);
+        handleControl(103, BN_CLICKED);
+        if (choice(205) != 3 || choice(220) != 0 || choice(221) != 2 ||
+            !marks[5] || !marks[15] || !marks[16] || !collect() ||
+            !job.changed[5] || job.desired[5] != 3 ||
+            !job.changed[15] || job.desired[15] != 0 ||
+            !job.changed[16] || job.desired[16] != 2) return 141;
+        /* T10: Closed-state geometry check for 220/221 against row above (209/216), each other, and Tab bottom */
+        {
+            RECT r209, r216, r220, r221, rTab;
+            showPage(1);
+            GetWindowRect(ui(209), &r209);
+            GetWindowRect(ui(216), &r216);
+            GetWindowRect(ui(220), &r220);
+            GetWindowRect(ui(221), &r221);
+            GetWindowRect(ui(100), &rTab);
+            if (r220.top <= r209.bottom || r221.top <= r216.bottom ||
+                r220.right >= r221.left ||
+                r220.bottom >= rTab.bottom || r221.bottom >= rTab.bottom) return 142;
+            showPage(0);
+        }
+        state.value[5] = 0; state.value[15] = 1; state.value[16] = 0; state.value[2] = 4;
+        clearChanges(); render();
         if (!testProfileRoundtrip()) return 74;
         {
             wchar_t text[180]; LARGE_INTEGER now; int k;

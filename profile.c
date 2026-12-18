@@ -1,4 +1,5 @@
 /* Portable text profile. Only settings with a verified representation are saved. */
+static void reconcileSavedDraftAfterImport(void);
 typedef struct {
     DWORD size; HWND owner; HINSTANCE instance; LPCWSTR filter; LPWSTR custom;
     DWORD maxCustom, index; LPWSTR file; DWORD maxFile; LPWSTR titleBuffer; DWORD maxTitle;
@@ -48,6 +49,8 @@ static int selectValue(int k, int v, int display) {
     }
     if (k == 2 && (v < 0 || v >= FPS_PRESET_COUNT)) return 0;
     if (k == 5 && (v < 0 || v >= LANDING_PRESET_COUNT)) return 0;
+    if (k == 15 && (v < 0 || v >= DEADZONE_PRESET_COUNT)) return 0;
+    if (k == 16 && (v < 0 || v >= HIGHDPI_PRESET_COUNT)) return 0;
     count = (int)SendMessageW(ui(id), CB_GETCOUNT, 0, 0);
     for (i = 0; i < count; i++)
         if ((k ? i : (int)SendMessageW(ui(id), CB_GETITEMDATA, i, 0)) == v) {
@@ -256,6 +259,32 @@ static int exportProfileToFile(const wchar_t *path) {
         buf[pos] = 0;
     }
 
+    /* P1-01: When overwriting an existing valid backup, refuse silent field loss
+       if the current snapshot lacks settings/curve/stages present in the old backup. */
+    if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) {
+        int oldVer = 0, oldCount = 0, oldActive = 0, oldAxes[5][2];
+        int oldSeen[KEYS], oldVals[KEYS], oldThSeen[4], oldThVals[4];
+        int oldCurve250Seen = 0, oldNodesSeen = 0, oldNodes[5] = {0};
+        if (parseProfileFile(path, &oldVer, &oldCount, &oldActive, oldAxes, oldSeen, oldVals,
+                             oldThSeen, oldThVals, &oldCurve250Seen, NULL, &oldNodesSeen, oldNodes)) {
+            if (oldVer == 1) {
+                if (oldSeen[4] && oldVals[4] == 2) oldSeen[15] = 1;
+                if (oldSeen[5]) oldSeen[16] = 1;
+            }
+            if (oldCount > 0 && expCount == 0) return -2;
+            for (i = 0; i < KEYS; i++) {
+                if (!oldSeen[i] || expSeen[i]) continue;
+                if (i == 14 && state.pid != 0xc1) continue;
+                if (i == 10 && expSeen[1] && expVals[1] != 3) continue;
+                return -2;
+            }
+            for (i = 0; i < 4; i++) {
+                if (oldThSeen[i] && !expThSeen[i]) return -2;
+            }
+            if ((oldCurve250Seen || oldNodesSeen) && !expCurve250Seen) return -2;
+        }
+    }
+
     for (attempt = 0; attempt < 16; attempt++) {
         formatArray(tmp, L"%ls.%lu.%lu.%d.tmp", path, (unsigned long)GetCurrentProcessId(),
                     (unsigned long)GetTickCount(), attempt);
@@ -294,6 +323,7 @@ static int exportProfileToFile(const wchar_t *path) {
 static int importProfileFromFile(const wchar_t *path, int *outSkippedHook, int *outSkippedOptional) {
     int i, ver = 0, count, active, axes[5][2], seen[KEYS], values[KEYS], skippedHook = 0, skippedOpt = 0;
     int thSeen[4], thVals[4], curve250Seen = 0, nodesSeen = 0, curveNodes100[5];
+    int appliedTh[4] = {0}, appliedCurve = 0, importable = 0;
     float curve250[CURVE_POINTS];
     if (!parseProfileFile(path, &ver, &count, &active, axes, seen, values, thSeen, thVals,
                           &curve250Seen, curve250, &nodesSeen, curveNodes100)) return 0;
@@ -321,10 +351,33 @@ static int importProfileFromFile(const wchar_t *path, int *outSkippedHook, int *
     if (count && !state.stagesOK) return 0;
     for (i = 0; i < KEYS; i++) if (seen[i]) {
         if (!state.valid[i] && i != 10) return 0;
-        if (state.valid[i] && values[i] == state.value[i]) continue;
+        if (state.valid[i] && (i == 7 || values[i] >= 0) && values[i] == state.value[i]) continue;
         if (!selectValue(i, values[i], 0)) return 0;
     }
     if (seen[1] && values[1] == 3 && !seen[10] && !state.valid[10]) return 0;
+
+    /* P1-03: Check if any compatible field remains before clearing current user edits. */
+    if (count > 0) importable = 1;
+    for (i = 0; i < KEYS; i++) if (seen[i]) importable = 1;
+    for (i = 0; i < 4; i++) {
+        if (thSeen[i]) {
+            if (state.threshOK[i]) { appliedTh[i] = 1; importable = 1; }
+            else skippedOpt = 1;
+        }
+    }
+    if (curve250Seen || nodesSeen) {
+        if (state.customCurveOK) { appliedCurve = 1; importable = 1; }
+        else skippedOpt = 1;
+    }
+    if (!importable) {
+        if (skippedHook || skippedOpt) {
+            if (outSkippedHook) *outSkippedHook = skippedHook;
+            if (outSkippedOptional) *outSkippedOptional = skippedOpt;
+            return 2;
+        }
+        return 0;
+    }
+
     clearChanges(); render(); rendering = 1;
     for (i = 0; i < KEYS; i++) if (seen[i]) {
         if (!state.valid[i] || values[i] != state.value[i]) selectValue(i, values[i], 1);
@@ -333,36 +386,26 @@ static int importProfileFromFile(const wchar_t *path, int *outSkippedHook, int *
     if (seen[1] && values[1] == 3) marks[10] = 1;
     importStageDraft(count, active, axes);
     for (i = 0; i < 4; i++) {
-        if (thSeen[i]) {
-            if (state.threshOK[i]) {
-                pendingThresh[i] = thVals[i];
-                threshDirty[i] = (thVals[i] != state.thresh[i]);
-            } else {
-                skippedOpt = 1;
-            }
+        if (appliedTh[i]) {
+            pendingThresh[i] = thVals[i];
+            threshDirty[i] = (thVals[i] != state.thresh[i]);
         }
     }
-    if (curve250Seen) {
-        if (state.customCurveOK) {
-            memcpy(pendingCurve, curve250, sizeof pendingCurve);
-            curveNodesFromTable(pendingCurve, pendingNodes);
-            curveDirty = (memcmp(pendingCurve, state.customCurve, sizeof pendingCurve) != 0);
-        } else {
-            skippedOpt = 1;
-        }
-    } else if (nodesSeen) {
-        if (state.customCurveOK) {
-            for (i = 0; i < 5; i++) pendingNodes[i] = (float)curveNodes100[i] * 0.01f;
-            curveEvalFromNodes(pendingNodes, pendingCurve);
-            curveDirty = (memcmp(pendingCurve, state.customCurve, sizeof pendingCurve) != 0);
-        } else {
-            skippedOpt = 1;
-        }
+    if (curve250Seen && appliedCurve) {
+        memcpy(pendingCurve, curve250, sizeof pendingCurve);
+        curveNodesFromTable(pendingCurve, pendingNodes);
+        curveDirty = (memcmp(pendingCurve, state.customCurve, sizeof pendingCurve) != 0);
+    } else if (nodesSeen && appliedCurve) {
+        for (i = 0; i < 5; i++) pendingNodes[i] = (float)curveNodes100[i] * 0.01f;
+        curveEvalFromNodes(pendingNodes, pendingCurve);
+        curveDirty = (memcmp(pendingCurve, state.customCurve, sizeof pendingCurve) != 0);
     }
     rendering = 0;
     EnableWindow(ui(210), choice(201) == 3);
     EnableWindow(ui(211), choice(201) == 3);
     syncCurveControlsForMode();
+    /* P1-02: Reconcile savedDraft so non-dormant unconfirmed drafts do not resurrect on refresh. */
+    reconcileSavedDraftAfterImport();
     inputsChanged();
     if (outSkippedHook) *outSkippedHook = skippedHook;
     if (outSkippedOptional) *outSkippedOptional = skippedOpt;
@@ -381,7 +424,11 @@ static void profile(int save) {
         else status(tr(L"Could not write profile. Existing backup preserved.", L"配置导出失败，原备份文件未受影响。"));
         return;
     }
-    if (importProfileFromFile(path, &skippedHook, &skippedOpt)) {
+    rc = importProfileFromFile(path, &skippedHook, &skippedOpt);
+    if (rc == 2) {
+        status(tr(L"All profile items unsupported on this device; skipped and kept current edits.",
+                  L"配置中的项当前设备均不支持，已全部跳过并保留当前编辑。"));
+    } else if (rc > 0) {
         if (skippedHook || skippedOpt)
             status(tr(L"Compatible settings loaded; unsupported extension/wireless items skipped.",
                       L"已载入兼容设置，已跳过当前设备不支持的扩展或无线项。"));
