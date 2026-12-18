@@ -25,6 +25,8 @@ static int keyToId(int k) {
 }
 
 #define LANDING_PRESET_COUNT 4
+#define DEADZONE_PRESET_COUNT 3
+#define HIGHDPI_PRESET_COUNT 4
 
 typedef struct {
     int value[KEYS], valid[KEYS], stagesOK, mapOK[2], pid, fwOK, battery, rxOK, charge, rxConn;
@@ -353,10 +355,12 @@ static void options(void) {
     item(220, tr(L"Off (Raw)", L"全关 (Raw)"));
     item(220, tr(L"Clean (Stock)", L"轻度 (原厂)"));
     item(220, tr(L"Steady", L"强防震"));
+    item(220, tr(L"Unlisted / Keep current", L"未收录 / 保持原值"));
     item(221, tr(L"Off (Raw)", L"全关 (Raw)"));
     item(221, tr(L"Light (Stock)", L"轻度 (原厂)"));
     item(221, tr(L"Medium", L"中度"));
     item(221, tr(L"Heavy", L"重度"));
+    item(221, tr(L"Unlisted / Keep current", L"未收录 / 保持原值"));
     item(212, tr(L"Classic", L"经典"));
     item(212, tr(L"Natural", L"自然"));
     item(212, tr(L"Jump", L"跳跃"));
@@ -488,6 +492,10 @@ static void render(void) {
             choose(id, state.valid[i] ? (state.value[i] >= 0 ? state.value[i] : FPS_PRESET_COUNT) : -1);
         } else if (i == 5) {
             choose(id, state.valid[i] ? (state.value[i] >= 0 ? state.value[i] : LANDING_PRESET_COUNT) : -1);
+        } else if (i == 15) {
+            choose(id, state.valid[i] ? (state.value[i] >= 0 ? state.value[i] : DEADZONE_PRESET_COUNT) : -1);
+        } else if (i == 16) {
+            choose(id, state.valid[i] ? (state.value[i] >= 0 ? state.value[i] : HIGHDPI_PRESET_COUNT) : -1);
         } else {
             choose(id, state.valid[i] ? state.value[i] : -1);
         }
@@ -538,6 +546,9 @@ static int valueFromUI(int k, int *v) {
     n = choice(keyToId(k));
     if (n < 0) return 0;
     if (k == 2 && n >= FPS_PRESET_COUNT) return 0;
+    if (k == 5 && n >= LANDING_PRESET_COUNT) return 0;
+    if (k == 15 && n >= DEADZONE_PRESET_COUNT) return 0;
+    if (k == 16 && n >= HIGHDPI_PRESET_COUNT) return 0;
     *v = k == 0 ? (int)SendMessageW(ui(200), CB_GETITEMDATA, n, 0) : n;
     return 1;
 }
@@ -606,6 +617,14 @@ static int collectInto(Job *dst) {
         }
         if (k == 5 && choice(205) >= LANDING_PRESET_COUNT) {
             /* Mode default/unlisted landing placeholder is read-only; do not block other edits or export. */
+            continue;
+        }
+        if (k == 15 && choice(220) >= DEADZONE_PRESET_COUNT) {
+            /* Unlisted rest deadzone placeholder is read-only; do not block other edits or export. */
+            continue;
+        }
+        if (k == 16 && choice(221) >= HIGHDPI_PRESET_COUNT) {
+            /* Unlisted high-DPI smooth placeholder is read-only; do not block other edits or export. */
             continue;
         }
         if (k == 0 && !marks[0] && rateNeedsPersist) {
