@@ -6,7 +6,7 @@
 - **适用型号 / Supported Models**: Razer Viper V3 Pro（毒蝰 V3 Pro，USB 0x00C0 / 无线 0x00C1）；多型号统一版请优先使用 RazerConfig / Razer Viper V3 Pro (USB 0x00C0 / Wireless 0x00C1); for multi-mouse support, use RazerConfig
 - **光学传感器 / Optical Sensor**: Focus Pro 35K Gen-2 (PAW3950)
 - **配套仓库 / Companion Repo**: https://github.com/qimosakuyu/ViperFirmwareTools & https://github.com/qimosakuyu/RazerConfig
-- **开源协议 / License**: MIT 开源协议（详见 LICENSE） (MIT License (see LICENSE))
+- **开源协议 / License**: 自定义非商用与实质二次开发协议（可自用/改 UI/优化底层，严禁商用与原样搬运换皮，详见 LICENSE） / Non-Commercial & Substantive Derivative License (see LICENSE)
 
 ## 2. 功能详解（开/关对比 + 专业术语 + 大白话 + English）
 
