@@ -56,7 +56,7 @@ An offline, single-file native Win32 x64 configuration utility for the Razer Vip
 
 ## 关联仓库 / Related Repository
 
-- **[ViperFirmwareTools](https://github.com/qimosakuyu/ViperFirmwareTools)**（独立仓库，不含任何厂商二进制）：仅用于可选生成 `v1.15.09 livehook` 固件或 `StockRollback v1.14.00_r2` 原厂回滚包。**原厂固件开箱即用，无需刷机**；如需解锁实时传感器寄存器扩展功能或回滚原厂固件，可前往该仓库了解。
+- **[ViperV3ProFirmwareTools](https://github.com/qimosakuyu/ViperV3ProFirmwareTools)**（独立仓库，不含任何厂商二进制）：仅用于可选生成 `v1.15.09 livehook` 固件或 `StockRollback v1.14.00_r2` 原厂回滚包。**原厂固件开箱即用，无需刷机**；如需解锁实时传感器寄存器扩展功能或回滚原厂固件，可前往该仓库了解。
 
 ## 免责声明 / Disclaimer
 
