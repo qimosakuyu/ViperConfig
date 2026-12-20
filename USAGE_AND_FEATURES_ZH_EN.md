@@ -1,5 +1,5 @@
 # ViperConfig 毒蝰 V3 Pro 早期专属纯 C 驱动
-# ViperConfig — Dedicated Pure-C Win32 Driver for Razer Viper V3 Pro
+> ViperConfig — Dedicated Pure-C Win32 Driver for Razer Viper V3 Pro
 
 ## 1. 仓库定位与硬件范围 / Overview & Hardware Scope
 

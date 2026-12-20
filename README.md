@@ -1,5 +1,7 @@
 # ViperConfig · Razer Viper V3 Pro
 
+> **提示 / Note**：本仓库为毒蝰 V3 Pro 早期单机型工具；如需多型号支持、最新协议加固或硬件帧同步，请优先使用统一版 **[RazerConfig](https://github.com/qimosakuyu/RazerConfig)**。
+
 轻量、离线的 Windows x64 原生 Win32 配置工具（零外部运行时依赖），内置中英文双语界面，参考 OP1 8k v2 四页布局。**原厂固件开箱即用，无需刷机**；若设备刷有 **v1.15.09 livehook**（或 v1.15.08）固件，则自动开放实时传感器寄存器项。
 
 An offline, single-file native Win32 x64 configuration utility for the Razer Viper V3 Pro with bilingual EN/ZH UI. **Works out of the box on stock firmware**; automatically enables live sensor register controls on **v1.15.09 livehook** (or v1.15.08).
@@ -14,7 +16,7 @@ An offline, single-file native Win32 x64 configuration utility for the Razer Vip
 
 前往 [Releases 最新版本](https://github.com/qimosakuyu/ViperConfig/releases/latest) 下载发布压缩包，解压并运行 `ViperConfig.exe`。接好有线鼠标，或晃动无线鼠标唤醒接收器后点 **刷新 / Refresh**。首次修改前建议先点 **导出 / Export** 备份当前板载基线（导出采用临时文件写入并回读验证后替换，失败不会破坏旧备份）。可使用 `ViperConfig.exe --preview --zh` 或 `--preview --en` 进行离线预览（不访问任何 HID 设备）。
 
-> **测试状态提示 / Testing Note (`v1.15.09-r3`)**：本次迭代在 `v1.15.09-r2` 基础上完成了增量缺陷闭环（覆盖已有备份防丢项保护、导入后旧草稿刷新防复活、空配置/全跳过导入保护、`-1` 非法值导入校验收口、静止死区 `220` 与高 DPI 平滑 `221` 未收录只读占位项及跨路径回归），PAW3950 传感器过滤项（落地平滑 `0C:4D+18:54`、静止死区 `06:6B`、高 DPI 平滑 `0D:4F`）与接收器双槽状态/版本（`00:BA` / `00:93`）均已通过全量离线单测（`141 + 16` 项）、双语 `--selftest`（断言至 `143`）与独立静态源码复审（PASS），但**作者暂未在真机上实测 `r2/r3` 新增选项**。请务必先导出 `.v3p` 备份再测试，如追求已真机完整验收的上一版，可下载 [`v1.15.09`](https://github.com/qimosakuyu/ViperConfig/releases/tag/v1.15.09)。使用本工具修改板载或实时寄存器请自担风险。
+> **测试状态提示 / Testing Note (`v1.15.09-r4`)**：本次迭代在 `v1.15.09-r2` 基础上完成了增量缺陷闭环（覆盖已有备份防丢项保护、导入后旧草稿刷新防复活、空配置/全跳过导入保护、`-1` 非法值导入校验收口、静止死区 `220` 与高 DPI 平滑 `221` 未收录只读占位项及跨路径回归），PAW3950 传感器过滤项（落地平滑 `0C:4D+18:54`、静止死区 `06:6B`、高 DPI 平滑 `0D:4F`）与接收器双槽状态/版本（`00:BA` / `00:93`）均已通过全量离线单测（`141 + 16` 项）、双语 `--selftest`（断言至 `143`）与独立静态源码复审（PASS），但**作者暂未在真机上实测 `r2/r3` 新增选项**。请务必先导出 `.v3p` 备份再测试，如追求已真机完整验收的上一版，可下载 [`v1.15.09`](https://github.com/qimosakuyu/ViperConfig/releases/tag/v1.15.09)。使用本工具修改板载或实时寄存器请自担风险。
 
 ## 固件支持 / Firmware Support
 
@@ -46,7 +48,7 @@ An offline, single-file native Win32 x64 configuration utility for the Razer Vip
 
 ```powershell
 .\build.ps1
-.\build.ps1 -Compiler 'C:\Tools\TinyCC\tcc.exe'
+.\build.ps1 -Compiler '<path-to-tcc.exe>'
 .\build.ps1 -Compiler gcc
 ```
 
@@ -60,7 +62,6 @@ An offline, single-file native Win32 x64 configuration utility for the Razer Vip
 
 本项目为独立社区开源工具，与 Razer、PixArt 及 Endgame Gear 无任何隶属或背书关系。发布包仅含主机端工具与源码，不含厂商固件或升级器。修改板载配置请自担风险。
 
-<!-- BILINGUAL_GUIDE_LINK -->
 ## 中英使用说明与功能详解 / Bilingual Usage & Feature Guide
 
 - 完整功能开/关对比、专业术语说明、大白话解读及中英使用步骤，请查看：[USAGE_AND_FEATURES_ZH_EN.md](./USAGE_AND_FEATURES_ZH_EN.md)
