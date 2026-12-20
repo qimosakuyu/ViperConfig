@@ -238,16 +238,25 @@ static int exchangeStatus(HANDLE h, int txid, int cls, int cmd, const BYTE *args
                 break;
             }
             if (matched && r[1] == 2) {
+                int rlen = r[6];
+                if (rlen > ARG_BYTES || (cls == 0x0b && cmd == 0x86 && rlen < 4)) {
+                    if (replyStatus) *replyStatus = -1;
+                    return 0;
+                }
                 if (cls == 0x0b && cmd == 0x86 &&
                     (r[9] != 0xaa || r[10] != t[10] || r[11] != t[11])) {
                     /* Stock dispatchers echo unchanged arguments as success. */
                     if (replyStatus && !memcmp(r + 9, t + 9, 4)) *replyStatus = 5;
                     return 0;
                 }
-                if (out) memcpy(out, r + 9, ARG_BYTES);
+                if (out) {
+                    memset(out, 0, ARG_BYTES);
+                    if (rlen > 0) memcpy(out, r + 9, rlen);
+                }
                 return 1;
             }
             if (matched && r[1] != 1) break;
+            if (matched && r[1] == 1 && cls == 0x0b && cmd == 0x86) break;
             Sleep(15);
         }
         /* For writes, ONLY retry when this exact attempt returned explicit BUSY

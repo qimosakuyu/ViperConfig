@@ -25,9 +25,11 @@ if (Test-Path -LiteralPath $Compiler -PathType Leaf) {
 
 $name = [IO.Path]::GetFileNameWithoutExtension($cc)
 if ($name -eq 'tcc') {
+    $warn = @('-Wall')
     $gui = @('-Wl,-subsystem=gui')
 } elseif ($name -match '(^|-)gcc(-[0-9.]+)?$') {
-    $gui = @('-mwindows', '-Os', '-s')
+    $warn = @('-Wall', '-Wextra', '-Werror')
+    $gui = @('-mwindows', '-Os', '-s', '-Wl,--no-insert-timestamp')
 } else {
     throw "Unsupported compiler: $name. Use x64 tcc or MinGW gcc."
 }
@@ -37,19 +39,19 @@ $runId = [Guid]::NewGuid().ToString('N')
 $testExe = Join-Path ([IO.Path]::GetTempPath()) "viper-check-$runId.exe"
 $candidate = Join-Path $PSScriptRoot "ViperConfig-$runId.exe"
 try {
-    & $cc -Wall check-settings.c settings.c -o $testExe
+    & $cc @warn check-settings.c settings.c -o $testExe
     if ($LASTEXITCODE -ne 0) { throw "Test build failed ($LASTEXITCODE)." }
     Assert-PeAmd64 $testExe
     & $testExe
     if ($LASTEXITCODE -ne 0) { throw "Settings tests failed ($LASTEXITCODE)." }
 
-    & $cc -Wall check-transport.c -luser32 -o $testExe
+    & $cc @warn check-transport.c -luser32 -o $testExe
     if ($LASTEXITCODE -ne 0) { throw "Transport test build failed ($LASTEXITCODE)." }
     Assert-PeAmd64 $testExe
     & $testExe
     if ($LASTEXITCODE -ne 0) { throw "Transport tests failed ($LASTEXITCODE)." }
 
-    & $cc -Wall $gui main.c settings.c transport.c -luser32 -lgdi32 -o $candidate
+    & $cc @warn @gui main.c settings.c transport.c -luser32 -lgdi32 -o $candidate
     if ($LASTEXITCODE -ne 0) { throw "Application build failed ($LASTEXITCODE)." }
     Assert-PeAmd64 $candidate
     foreach ($language in '--en', '--zh') {

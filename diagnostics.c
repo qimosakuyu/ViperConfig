@@ -9,7 +9,8 @@ static int containerId(LPCWSTR path,GUID *value){
  BOOL(WINAPI *detail)(HANDLE,InterfaceInfo*,void*,DWORD,DWORD*,InterfaceInfo*);
  BOOL(WINAPI *property)(HANDLE,InterfaceInfo*,const Property*,DWORD*,BYTE*,DWORD,DWORD*,DWORD);
  BOOL(WINAPI *destroy)(HANDLE);
- if(!lib)lib=LoadLibraryW(L"setupapi.dll");if(!lib)return 0;
+ if(!lib)lib=LoadLibraryW(L"setupapi.dll");
+ if(!lib)return 0;
  create=(void*)GetProcAddress(lib,"SetupDiCreateDeviceInfoList");open=(void*)GetProcAddress(lib,"SetupDiOpenDeviceInterfaceW");
  detail=(void*)GetProcAddress(lib,"SetupDiGetDeviceInterfaceDetailW");property=(void*)GetProcAddress(lib,"SetupDiGetDevicePropertyW");destroy=(void*)GetProcAddress(lib,"SetupDiDestroyDeviceInfoList");
  if(!create||!open||!detail||!property||!destroy)return 0;
@@ -38,14 +39,16 @@ static int startTiming(HWND window,LPCWSTR path){
 }
 static void sampleTiming(HRAWINPUT input){
  RAWINPUT raw;UINT len=sizeof raw;LARGE_INTEGER now;HANDLE device;GUID id;wchar_t path[512];UINT chars=512;int i;
- if(!timing)return;QueryPerformanceCounter(&now);
+ if(!timing)return;
+ QueryPerformanceCounter(&now);
  if(rawData(input,RID_INPUT,&raw,&len,sizeof(RAWINPUTHEADER))!=(UINT)len||raw.header.dwType!=RIM_TYPEMOUSE)return;
  if(!raw.data.mouse.lLastX&&!raw.data.mouse.lLastY)return;
  device=raw.header.hDevice;if(!device||(picked&&picked!=device))return;
  if(!picked){
     for(i=0;i<ignoredCount;i++)if(ignored[i]==device)return;
     if(rawName(device,RIDI_DEVICENAME,path,&chars)==(UINT)-1||!containerId(path,&id)||memcmp(&id,&target,sizeof id)){
-        if(ignoredCount<16)ignored[ignoredCount++]=device;return;
+        if(ignoredCount<16)ignored[ignoredCount++]=device;
+        return;
     }
     picked=device;
  }
