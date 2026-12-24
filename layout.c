@@ -1,4 +1,4 @@
-/* OP1-style native controls. Included by main.c; all controls notify its HWND. */
+﻿/* OP1-style native controls. Included by main.c; all controls notify its HWND. */
 #include <windows.h>
 #include <wchar.h>
 
@@ -129,9 +129,9 @@ static void layoutBasic(void)
     layoutLabel(0, -1, layoutText(L"LOD", L"抬升距离"), 177, 119, 48, 11);
     layoutCombo(0, 201, 228, 116, 148);
     layoutLabel(0, -1, layoutText(L"Lift-off", L"抬起"), 24, 141, 54, 11);
-    layoutEdit(0, 210, 80, 138, 48, 0);
+    layoutCombo(0, 210, 80, 138, 56);
     layoutLabel(0, -1, layoutText(L"Landing", L"着陆"), 177, 141, 48, 11);
-    layoutEdit(0, 211, 228, 138, 48, 0);
+    layoutCombo(0, 211, 228, 138, 56);
     layoutLabel(0, -1, layoutText(L"DPI stages", L"DPI 档位数"), 298, 141, 64, 11);
     layoutCombo(0, 215, 368, 138, 47);
     for (i = 0; i < 5; ++i) {
@@ -261,7 +261,8 @@ void buildLayout(HWND root, int chinese)
     layoutAdvanced();
     layoutButtons();
     layoutMapping();
-    layoutLabel(-1, 105, L"", 14, 398, 418, 13);
+    layoutLabel(-1, 105, L"", 14, 398, 270, 13);
+    layoutControl(-1, 111, L"STATIC", L"", SS_RIGHT | SS_NOPREFIX, 0, 288, 398, 144, 13);
     layoutButton(-1, 108, layoutText(L"Export…", L"导出…"), 14, 414, 55, 16);
     layoutButton(-1, 109, layoutText(L"Import…", L"导入…"), 75, 414, 55, 16);
     layoutButton(-1, 106, layoutText(L"APPLY", L"应用"), 368, 414, 54, 16);

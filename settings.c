@@ -259,16 +259,17 @@ static int applyPreset(const Preset *p, int v)
     return 1;
 }
 
+static const int wirelessRates[7] = {8000, 4000, 2000, 1000, 500, 250, 125};
+
 static int readWirelessRate(int selector, int *result)
 {
-    static const int hz[] = {8000, 4000, 2000, 1000, 500, 250, 125};
     Byte args[2] = {(Byte)selector, 0}, out[80];
     int i, code;
     if (!command(0, 0xc0, args, 2, out) || out[0] != selector) return 0;
     code = out[1];
     for (i = 0; i < 7 && code != (1 << i); ++i) {}
     if (i == 7) return 0;
-    *result = hz[i];
+    *result = wirelessRates[i];
     return 1;
 }
 
@@ -280,13 +281,12 @@ int readWirelessRateStored(int *rate)
 
 static int polling(int write, int value, int *result)
 {
-    static const int hz[] = {8000, 4000, 2000, 1000, 500, 250, 125};
     Byte args[2] = {0}, out[80];
     int wireless = connectedPid() == 0xc1, i, code, stored;
     if (!wireless && connectedPid() != 0xc0) return 0;
     if (write) {
         if (wireless) {
-            for (i = 0; i < 7 && hz[i] != value; ++i) {}
+            for (i = 0; i < 7 && wirelessRates[i] != value; ++i) {}
             if (i == 7) return 0;
             args[0] = 0; args[1] = (Byte)(1 << i);
             if (!command(0, 0x40, args, 2, out)) return 0;
@@ -317,13 +317,27 @@ static int polling(int write, int value, int *result)
 static int lodMode(Byte out[80])
 {
     Byte a[4] = {0, 4, 0, 0};
-    return command(11, 0x8b, a, 4, out) && (out[2] == 4 || (out[2] == 1 && out[3] <= 2));
+    return command(11, 0x8b, a, 4, out) && out[0] == 0 && out[1] == 4 && (out[2] == 4 || (out[2] == 1 && out[3] <= 2));
 }
 
 static int lodPair(Byte out[80])
 {
     Byte a[11] = {0, 4};
-    return command(11, 0x85, a, 11, out) && out[3] <= 25 && out[4] <= 25;
+    if (!command(11, 0x85, a, 11, out) || out[0] != 0 || out[1] != 4) return 0;
+    if (out[2] == 4 && out[3] <= out[4] && out[4] <= 25 && out[5] <= 25 && out[4] > out[5]) {
+        out[3] = out[4];
+        out[4] = out[5];
+        return 1;
+    }
+    return out[3] <= 25 && out[4] <= 25;
+}
+
+static int writeLodPair(int liftIdx, int landIdx, Byte out[80])
+{
+    Byte a11[11] = {0, 4, (Byte)liftIdx, (Byte)landIdx};
+    Byte a4[4] = {0, 4, (Byte)liftIdx, (Byte)landIdx};
+    if (command(11, 5, a11, 11, out)) return 1;
+    return command(11, 5, a4, 4, out);
 }
 
 static int readLod(int key, int *v)
@@ -342,21 +356,22 @@ static int readLod(int key, int *v)
 static int setLod(int key, int v)
 {
     Byte a[4] = {0, 4, 1, 0}, out[80];
-    int lift = v >> 8, land = v & 255, actual;
+    int lift = v >> 8, land = v & 255, actual, curMode, curSym;
     if (key == 1 && (v < 0 || v > 2)) return 0;
     if (key == 10 && (lift < 2 || lift > 26 || land < 1 || land >= lift)) return 0;
     if (!lodMode(out)) return 0;
-    if (key == 1 && out[2] == 1 && out[3] == v) return 1;
-    if (key == 10 && out[2] == 4) {
-        if (!lodPair(out)) return 0;
-        if (out[3] == lift - 1 && out[4] == land - 1) return 1;
+    curMode = out[2]; curSym = out[3];
+    if (key == 1 && curMode == 1 && curSym == v) return 1;
+    if (key == 10 && curMode == 4) {
+        if (lodPair(out) && out[3] == lift - 1 && out[4] == land - 1) return 1;
     }
-    if (!command(11, 3, a, 3, out)) return 0;
+    if (!command(11, 3, a, 3, out) && curMode != 4) return 0;
     a[2] = (Byte)(key == 1 ? 1 : 4); a[3] = (Byte)(key == 1 ? v : 0);
-    if (!command(11, 11, a, 4, out)) return 0;
+    if (!command(11, 11, a, 4, out)) {
+        if (!(curMode == a[2] && (key == 10 || curSym == a[3]))) return 0;
+    }
     if (key == 10) {
-        a[2] = (Byte)(lift - 1); a[3] = (Byte)(land - 1);
-        if (!command(11, 5, a, 4, out)) return 0;
+        if (!writeLodPair(lift - 1, land - 1, out)) return 0;
     }
     if (key == 10 && (!lodMode(out) || out[2] != 4)) return 0;
     return readLod(key, &actual) && actual == v;
@@ -431,11 +446,13 @@ int readSetting(int key, int *v)
     }
     if (key == 0) return polling(0, 0, v);
     if (key == 1 || key == 10) return readLod(key, v);
-    if (presetForKey(key)) {
+    {
         const Preset *p = presetForKey(key);
-        if (!readFields(p, raw)) return 0;
-        *v = presetIndex(p, raw);
-        return 1;
+        if (p) {
+            if (!readFields(p, raw)) return 0;
+            *v = presetIndex(p, raw);
+            return 1;
+        }
     }
     if (key == 6 || key == 7 || key == 11) return sensorNative(key, 0, v);
     if (key != 8 && key != 9) return 0;
@@ -458,7 +475,7 @@ int writeSetting(int key, int v)
                spi(2, 0, reg, 0, &check) && check == next;
     }
     if (key == 1 || key == 10) return setLod(key, v);
-    if (presetForKey(key)) return applyPreset(presetForKey(key), v);
+    { const Preset *p = presetForKey(key); if (p) return applyPreset(p, v); }
     if (!readSetting(key, &old)) return 0;
     if (key == 6 || key == 7 || key == 11) {
         if ((key == 6 && (v < 0 || v > 1)) || (key == 7 && (v < -44 || v > 44)) ||
@@ -471,11 +488,8 @@ int writeSetting(int key, int v)
                sensorNative(key, 0, &actual) && actual == v;
     }
     if (key == 0) {
-        if (connectedPid() == 0xc1) {
-            if (old == v && readWirelessRate(1, &stored) && stored == v) return 1;
-            return polling(1, v, &actual);
-        }
-        if (old == v) return 1;
+        if (old == v && (connectedPid() != 0xc1 || (readWirelessRate(1, &stored) && stored == v)))
+            return 1;
         return polling(1, v, &actual);
     }
     if (key == 8 && (v < 0 || v > SLEEP_MAX_SECONDS)) return 0;
@@ -580,4 +594,28 @@ int writeCustomCurve(const float pts[CURVE_POINTS])
 cleanup:
     if (!restoreCurveMode(prevMode)) return 0;
     return ok;
+}
+
+int readAuthFingerprint(AuthFingerprintInfo *info)
+{
+    Byte a[17], out[80] = {0};
+    int i;
+    Byte x = 0xA5U, sum = 0U;
+    if (!info) return 0;
+    memset(info, 0, sizeof *info);
+    memset(a, 0, sizeof a);
+    a[0] = 0x1F;
+    if (!command(11, 0x86, a, 17, out) || out[0] != 0xAA) return 0;
+    if (out[1] != 'S' || out[2] != 'Y' || out[3] == 0) return 0;
+    for (i = 1; i <= 14; ++i) {
+        x ^= out[i];
+        sum = (Byte)(sum + out[i]);
+    }
+    if (out[15] != x || out[16] != sum) return 0;
+    info->verified = 1;
+    info->protoVer = out[3];
+    info->modelId  = out[4];
+    memcpy(info->author, out + 5, 10);
+    info->author[10] = 0;
+    return 1;
 }

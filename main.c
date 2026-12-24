@@ -1,4 +1,4 @@
-#include "app.h"
+﻿#include "app.h"
 #include "settings.h"
 #include "layout.c"
 #include <stdarg.h>
@@ -28,11 +28,20 @@ static int keyToId(int k) {
 #define DEADZONE_PRESET_COUNT 3
 #define HIGHDPI_PRESET_COUNT 4
 
+static int presetLimitForKey(int k) {
+    if (k == 2) return FPS_PRESET_COUNT;
+    if (k == 5) return LANDING_PRESET_COUNT;
+    if (k == 15) return DEADZONE_PRESET_COUNT;
+    if (k == 16) return HIGHDPI_PRESET_COUNT;
+    return 0;
+}
+
 typedef struct {
     int value[KEYS], valid[KEYS], stagesOK, mapOK[2], pid, fwOK, battery, rxOK, charge, rxConn;
     int rxSlots, rxSlotVerOK;
     int activeStage, activeStageOK, rateStored, rateStoredOK;
     int hook;
+    AuthFingerprintInfo auth;
     int threshOK[4], thresh[4], customCurveOK;
     float customCurve[CURVE_POINTS];
     unsigned char table[38], ids[2][8], records[2][8][7], fw[80], rx[80], rxSlotVer[8];
@@ -111,18 +120,20 @@ static void readAvailableSettings(Snapshot *s, int (*reader)(int, int *)) {
         s->valid[k] = (!needsSensorHook(k) || s->hook == 1) && reader(k, &s->value[k]);
 }
 
+static void readReceiverInfo(Snapshot *s) {
+    s->rxOK = receiverVersion(s->rx);
+    readReceiverConn(&s->rxConn);
+    readReceiverSlots(&s->rxSlots);
+    s->rxSlotVerOK = readReceiverSlotVersions(s->rxSlotVer);
+}
+
 static void readAll(Snapshot *s) {
     memset(s, 0, sizeof *s);
     s->pid = connectedPid();
     s->battery = -1; s->charge = -1; s->rxConn = -1; s->rxSlots = -1;
     s->fwOK = mouseVersion(s->fw);
     if (!s->fwOK) {
-        if (s->pid == 0xc1) {
-            s->rxOK = receiverVersion(s->rx);
-            readReceiverConn(&s->rxConn);
-            readReceiverSlots(&s->rxSlots);
-            s->rxSlotVerOK = readReceiverSlotVersions(s->rxSlotVer);
-        }
+        if (s->pid == 0xc1) readReceiverInfo(s);
         return;
     }
     {
@@ -130,16 +141,14 @@ static void readAll(Snapshot *s) {
         if (command(7, 0x80, args, 2, reply)) s->battery = (reply[1] * 100 + 127) / 255;
         readCharging(&s->charge);
         if (s->pid == 0xc1) {
-            s->rxOK = receiverVersion(s->rx);
-            readReceiverConn(&s->rxConn);
-            readReceiverSlots(&s->rxSlots);
-            s->rxSlotVerOK = readReceiverSlotVersions(s->rxSlotVer);
+            readReceiverInfo(s);
             s->rateStoredOK = readWirelessRateStored(&s->rateStored);
         }
     }
     s->stagesOK = readStages(s->table);
     if (s->stagesOK) s->activeStageOK = readActiveStage(&s->activeStage);
     s->hook = probeSensorHook();
+    if (s->hook == 1) readAuthFingerprint(&s->auth);
     readAvailableSettings(s, readSetting);
     {
         int m;
@@ -415,6 +424,24 @@ static void setStageCount(int count) {
     }
 }
 
+static void formatSubtleWatermark(wchar_t *out, size_t count, int chinese, int fwOk) {
+    static const unsigned short zhFree[] = {0x5A2BU, 0x5A33U, 0x5A37U, 0x5A35U, 0x5A29U, 0x5A3BU, 0x5A31U, 0x5A2FU, 0x5A23U, 0x5A2FU, 0x5A7AU, 0x5AEDU, 0x5A7AU, 0x055AU, 0x34CAU, 0};
+    static const unsigned short zhFw[]   = {0x5A2BU, 0x5A33U, 0x5A37U, 0x5A35U, 0x5A29U, 0x5A3BU, 0x5A31U, 0x5A2FU, 0x5A23U, 0x5A2FU, 0x5A7AU, 0x5AEDU, 0x5A7AU, 0xD8F5U, 0x281DU, 0x07A8U, 0xC0D6U, 0};
+    static const unsigned short enFree[] = {0x5A2BU, 0x5A33U, 0x5A37U, 0x5A35U, 0x5A29U, 0x5A3BU, 0x5A31U, 0x5A2FU, 0x5A23U, 0x5A2FU, 0x5A7AU, 0x5AEDU, 0x5A7AU, 0x5A15U, 0x5A09U, 0x5A09U, 0};
+    static const unsigned short enFw[]   = {0x5A2BU, 0x5A33U, 0x5A37U, 0x5A35U, 0x5A29U, 0x5A3BU, 0x5A31U, 0x5A2FU, 0x5A23U, 0x5A2FU, 0x5A7AU, 0x5AEDU, 0x5A7AU, 0x5A1CU, 0x5A0DU, 0x7D49U, 0};
+    const unsigned short *src = chinese ? (fwOk ? zhFw : zhFree) : (fwOk ? enFw : enFree);
+    size_t i = 0;
+    if (!out || !count) return;
+    while (src[i] && i + 1 < count) {
+        out[i] = (wchar_t)(src[i] ^ 0x5A5AU);
+        ++i;
+    }
+    out[i] = 0;
+}
+
+static void setLodPairUI(int lift, int land);
+static void clearLodPairUI(void);
+
 static void render(void) {
     wchar_t s[160]; int i, j, selected = -1, n = state.pid == 0xc1 ? 7 : 4;
     int curActive = currentActiveStage(&state);
@@ -426,6 +453,11 @@ static void render(void) {
     }
     if (!deviceCount) { item(101, tr(L"No device connected", L"未连接设备")); selected = 0; }
     choose(101, selected);
+    {
+        wchar_t wm[48];
+        formatSubtleWatermark(wm, sizeof(wm) / sizeof(wm[0]), zh, state.auth.verified);
+        SetWindowTextW(ui(111), wm);
+    }
     if (online) {
         if (state.fw[79])
             formatArray(s, L"%u.%u.%02u  •  %ls", state.fw[0], state.fw[1], state.fw[2],
@@ -486,16 +518,10 @@ static void render(void) {
             else SetWindowTextW(ui(id), L"");
         } else if (i == 10) {
             EnableWindow(ui(211), online && state.valid[i]);
-            if (state.valid[i]) { integerText(210, state.value[i] >> 8); integerText(211, state.value[i] & 255); }
-            else { SetWindowTextW(ui(210), L""); SetWindowTextW(ui(211), L""); }
-        } else if (i == 2) {
-            choose(id, state.valid[i] ? (state.value[i] >= 0 ? state.value[i] : FPS_PRESET_COUNT) : -1);
-        } else if (i == 5) {
-            choose(id, state.valid[i] ? (state.value[i] >= 0 ? state.value[i] : LANDING_PRESET_COUNT) : -1);
-        } else if (i == 15) {
-            choose(id, state.valid[i] ? (state.value[i] >= 0 ? state.value[i] : DEADZONE_PRESET_COUNT) : -1);
-        } else if (i == 16) {
-            choose(id, state.valid[i] ? (state.value[i] >= 0 ? state.value[i] : HIGHDPI_PRESET_COUNT) : -1);
+            if (state.valid[i]) { setLodPairUI(state.value[i] >> 8, state.value[i] & 255); }
+            else { clearLodPairUI(); }
+        } else if (presetLimitForKey(i)) {
+            choose(id, state.valid[i] ? (state.value[i] >= 0 ? state.value[i] : presetLimitForKey(i)) : -1);
         } else {
             choose(id, state.valid[i] ? state.value[i] : -1);
         }
@@ -534,21 +560,66 @@ static void render(void) {
     inputsChanged();
 }
 
+static int lodComboValue(int id, int *v) {
+    int sel = choice(id);
+    if (sel < 0) return 0;
+    *v = (int)SendMessageW(ui(id), CB_GETITEMDATA, sel, 0);
+    return *v > 0;
+}
+
+static void fillLodLandCombo(int lift, int selLand) {
+    int lv, idx, pick = -1;
+    wchar_t buf[16];
+    SendMessageW(ui(211), CB_RESETCONTENT, 0, 0);
+    if (lift < 2 || lift > 26) return;
+    if (selLand >= lift) selLand = lift - 1;
+    if (selLand < 1) selLand = 1;
+    for (lv = 1; lv < lift; lv++) {
+        formatArray(buf, L"%d", lv);
+        item(211, buf);
+        idx = (int)SendMessageW(ui(211), CB_GETCOUNT, 0, 0) - 1;
+        SendMessageW(ui(211), CB_SETITEMDATA, idx, lv);
+        if (lv == selLand) pick = idx;
+    }
+    choose(211, pick);
+}
+
+static void setLodPairUI(int lift, int land) {
+    int lv, idx, pick = -1;
+    wchar_t buf[16];
+    SendMessageW(ui(210), CB_RESETCONTENT, 0, 0);
+    if (lift < 2 || lift > 26) {
+        SendMessageW(ui(211), CB_RESETCONTENT, 0, 0);
+        return;
+    }
+    for (lv = 2; lv <= 26; lv++) {
+        formatArray(buf, L"%d", lv);
+        item(210, buf);
+        idx = (int)SendMessageW(ui(210), CB_GETCOUNT, 0, 0) - 1;
+        SendMessageW(ui(210), CB_SETITEMDATA, idx, lv);
+        if (lv == lift) pick = idx;
+    }
+    choose(210, pick);
+    fillLodLandCombo(lift, land);
+}
+
+static void clearLodPairUI(void) {
+    SendMessageW(ui(210), CB_RESETCONTENT, 0, 0);
+    SendMessageW(ui(211), CB_RESETCONTENT, 0, 0);
+}
+
 static int valueFromUI(int k, int *v) {
     int n, land;
     if (k == 7) return number(207, -44, 44, v);
     if (k == 8) return number(208, 0, SLEEP_MAX_SECONDS, v);
     if (k == 9) return number(209, 5, 100, v);
     if (k == 10) {
-        if (!number(210, 2, 26, &n) || !number(211, 1, 25, &land) || land >= n) return 0;
+        if (!lodComboValue(210, &n) || !lodComboValue(211, &land) || n < 2 || n > 26 || land < 1 || land >= n) return 0;
         *v = n * 256 + land; return 1;
     }
     n = choice(keyToId(k));
     if (n < 0) return 0;
-    if (k == 2 && n >= FPS_PRESET_COUNT) return 0;
-    if (k == 5 && n >= LANDING_PRESET_COUNT) return 0;
-    if (k == 15 && n >= DEADZONE_PRESET_COUNT) return 0;
-    if (k == 16 && n >= HIGHDPI_PRESET_COUNT) return 0;
+    { int lim = presetLimitForKey(k); if (lim && n >= lim) return 0; }
     *v = k == 0 ? (int)SendMessageW(ui(200), CB_GETITEMDATA, n, 0) : n;
     return 1;
 }
@@ -611,21 +682,10 @@ static int collectInto(Job *dst) {
         if (!marks[k] && !rateNeedsPersist) continue;
         if (needsSensorHook(k) && (state.hook != 1 || !state.valid[k])) continue;
         if (k == 10 && choice(201) != 3) continue;
-        if (k == 2 && choice(202) >= FPS_PRESET_COUNT) {
+        {
+            int lim = presetLimitForKey(k);
             /* Custom/Unlisted placeholder is read-only; do not block other edits or export. */
-            continue;
-        }
-        if (k == 5 && choice(205) >= LANDING_PRESET_COUNT) {
-            /* Mode default/unlisted landing placeholder is read-only; do not block other edits or export. */
-            continue;
-        }
-        if (k == 15 && choice(220) >= DEADZONE_PRESET_COUNT) {
-            /* Unlisted rest deadzone placeholder is read-only; do not block other edits or export. */
-            continue;
-        }
-        if (k == 16 && choice(221) >= HIGHDPI_PRESET_COUNT) {
-            /* Unlisted high-DPI smooth placeholder is read-only; do not block other edits or export. */
-            continue;
+            if (lim && choice(keyToId(k)) >= lim) continue;
         }
         if (k == 0 && !marks[0] && rateNeedsPersist) {
             v = ratePersistTarget;

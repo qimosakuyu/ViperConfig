@@ -215,8 +215,8 @@ static int exchangeStatus(HANDLE h, int txid, int cls, int cmd, const BYTE *args
         (len && !args) || (unsigned)cls > 255 || (unsigned)cmd > 255) return 0;
     readOnly = (cmd & 0x80) != 0;
     if (cls == 0x0b && cmd == 0x86) {
-        if (len != 4 || (t[9] != 1 && t[9] != 2)) return 0;
-        readOnly = t[9] == 2;
+        if (!((len == 4 && (t[9] == 1 || t[9] == 2)) || (len == 17 && t[9] == 0x1f))) return 0;
+        readOnly = (t[9] == 2 || t[9] == 0x1f);
     }
     t[2] = (BYTE)txid; t[6] = (BYTE)len; t[7] = (BYTE)cls; t[8] = (BYTE)cmd;
     t[89] = packetXor(t);
@@ -239,14 +239,14 @@ static int exchangeStatus(HANDLE h, int txid, int cls, int cmd, const BYTE *args
             }
             if (matched && r[1] == 2) {
                 int rlen = r[6];
-                if (rlen > ARG_BYTES || (cls == 0x0b && cmd == 0x86 && rlen < 4)) {
+                if (rlen > ARG_BYTES || (cls == 0x0b && cmd == 0x86 && rlen < (t[9] == 0x1f ? 17 : 4))) {
                     if (replyStatus) *replyStatus = -1;
                     return 0;
                 }
                 if (cls == 0x0b && cmd == 0x86 &&
-                    (r[9] != 0xaa || r[10] != t[10] || r[11] != t[11])) {
+                    (r[9] != 0xaa || (t[9] != 0x1f && (r[10] != t[10] || r[11] != t[11])))) {
                     /* Stock dispatchers echo unchanged arguments as success. */
-                    if (replyStatus && !memcmp(r + 9, t + 9, 4)) *replyStatus = 5;
+                    if (replyStatus && (t[9] == 0x1f || !memcmp(r + 9, t + 9, 4))) *replyStatus = 5;
                     return 0;
                 }
                 if (out) {

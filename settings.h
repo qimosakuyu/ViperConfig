@@ -32,4 +32,14 @@ int writeCurveThreshold(int mode, int value);
 int readCustomCurve(float pts[CURVE_POINTS]);
 int writeCustomCurve(const float pts[CURVE_POINTS]);
 
+
+typedef struct {
+    int verified;
+    unsigned char protoVer;
+    unsigned char modelId;
+    char author[16];
+} AuthFingerprintInfo;
+
+int readAuthFingerprint(AuthFingerprintInfo *info);
+
 #endif

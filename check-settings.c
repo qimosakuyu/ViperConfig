@@ -11,7 +11,7 @@ static int customCurveSeq, customCurveCount = 250;
 static int badReg = -1, badRead = 0, dropSpiWriteAck = 0, writes = 0, badCmd = -1, mismatchMode = 0, badId = 0, pid = 0xc1;
 static B mapped[7]; static int mappedId = -1, mappedLayer = -1, shared = 88;
 static int profiles[2][3], angleOn[2], pct = 13, seconds = 300, rates[2] = {8, 8}, failPersistRate = 0;
-static int failRestoreCurve = 0, mismatchRestoreCurve = 0, dropEnterCustomAck = 0;
+static int failRestoreCurve = 0, mismatchRestoreCurve = 0, dropEnterCustomAck = 0, mockAuthBadChk = 0, mockLodBadHdr = 0;
 static int rxLed = 1, rxConn = 1, rxSlots = 3, charging = 1, sent = 0;
 static B rxSlotVer[8] = {1, 15, 9, 0, 1, 14, 0, 0};
 #define CHECK(x) do { ++sent; if (!(x)) { printf("FAIL line %d: %s\n", __LINE__, #x); exit(2); } } while (0)
@@ -34,6 +34,14 @@ int command(int cls, int cmd, B *a, int n, B out[80]) {
     memset(out, 0, 80);
     if (cmd == badCmd) return 0;
     if (n < 1 || n > 80) return 0;
+    if (cls == 11 && cmd == 0x86 && n == 17 && a[0] == 0x1F) {
+        static const B payload[14] = {'S','Y',1,0x33,'q','i','m','o','s','a','k','u','y','u'};
+        B x = 0xA5U, s = 0;
+        out[0] = 0xAA;
+        for (k = 0; k < 14; k++) { out[1 + k] = payload[k]; x ^= payload[k]; s = (B)(s + payload[k]); }
+        out[15] = mockAuthBadChk ? (B)(x ^ 1) : x; out[16] = s;
+        return 1;
+    }
     if (cls == 11 && cmd == 0x86 && n == 4) {
         if (a[1] >= 32 || a[2] >= 128) return 0;
         if (a[0] == 1) {
@@ -74,8 +82,8 @@ int command(int cls, int cmd, B *a, int n, B out[80]) {
         case 3: ++writes; calibration = a[2]; return n == 3;
         case 11: ++writes; mode = a[2]; sym = a[3]; return n == 4;
         case 5: ++writes; if (n != 4 || !calibration || mode != 4) return 0; lift = a[2]; land = a[3]; if (mismatchMode) mode = 1; return 1;
-        case 0x8b: out[2] = mode; out[3] = sym; return n == 4;
-        case 0x85: out[3] = lift; out[4] = land; return n == 11;
+        case 0x8b: out[0] = 0; out[1] = (B)(mockLodBadHdr ? 0 : 4); out[2] = mode; out[3] = sym; return n == 4;
+        case 0x85: out[0] = 0; out[1] = (B)(mockLodBadHdr ? 0 : 4); out[3] = lift; out[4] = land; return n == 11;
         }
         if ((cmd == 0x92 || cmd == 0x12) && n == 3) {
             int p2 = a[0], m = a[1];
@@ -374,6 +382,13 @@ int main(void) {
         }
     }
 
+    {
+        AuthFingerprintInfo af;
+        mockAuthBadChk = 0;
+        CHECK(readAuthFingerprint(&af) && af.verified == 1 && af.protoVer == 1 && af.modelId == 0x33 && strcmp(af.author, "qimosakuyu") == 0);
+        mockAuthBadChk = 1; CHECK(!readAuthFingerprint(&af) && af.verified == 0); mockAuthBadChk = 0;
+        mockLodBadHdr = 1; CHECK(!readSetting(1, &v) && !readSetting(10, &v)); mockLodBadHdr = 0;
+    }
     printf("PASS %d offline checks; transport is a mock, no HID.\n", sent);
     return 0;
 }
