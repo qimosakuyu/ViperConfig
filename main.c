@@ -12,7 +12,7 @@ static void formatWide(wchar_t *out, size_t count, const wchar_t *fmt, ...) {
     va_list args;
     if (!out || !count) return;
     va_start(args, fmt);
-    if (_vsnwprintf(out, count, fmt, args) < 0) out[count - 1] = 0;
+    { int n = _vsnwprintf(out, count, fmt, args); if (n < 0 || (size_t)n >= count) out[count - 1] = 0; }
     va_end(args);
 }
 #define formatArray(buf, ...) formatWide((buf), sizeof(buf)/sizeof((buf)[0]), __VA_ARGS__)
