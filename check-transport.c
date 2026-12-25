@@ -47,6 +47,12 @@ static BOOLEAN WINAPI simulatedGet(HANDLE h, void *data, ULONG size) {
         r[1] = 2; r[6] = 17; r[9] = 0x55; r[10] = 'S'; r[11] = 'Y';
     } else if (reply == 15) {
         r[1] = 2; r[6] = 4; r[9] = 0xaa;
+    } else if (reply == 16) {
+        static int zpoll = 0;
+        if ((zpoll++ % 2) == 0) { r[1] = 0; }
+        else { r[1] = 2; r[6] = 4; r[9] = 0xaa; r[12] = 0xfc; }
+    } else if (reply == 17) {
+        r[1] = 2; r[6] = ARG_BYTES + 1; r[9] = 0xaa;
     } else {
         r[1] = reply == 4 ? 4 : reply == 5 ? 5 : 2;
         if (reply == 0) { r[9] = 0xaa; r[12] = 0xfc; }
@@ -115,6 +121,10 @@ int main(void) {
         }
     }
     { BYTE a17[17]={0x1f},a4[4]={0x1f},a16[16]={0x1f}; packets=0; reply=13; if(!command(11,0x86,a17,17,out)||packets!=1||out[0]!=0xaa||out[1]!='S'||out[2]!='Y') return 7; packets=0; reply=13; if(command(11,0x86,a4,4,out)||packets!=0) return 8; packets=0; reply=13; if(command(11,0x86,a16,16,out)||packets!=0) return 9; packets=0; reply=14; if(command(11,0x86,a17,17,out)||packets!=1) return 16; packets=0; reply=15; if(command(11,0x86,a17,17,out)||packets!=1) return 17; }
+    packets = 0; reply = 16;
+    if (probeSensorHook() != 1 || packets != 1) return 18;
+    packets = 0; reply = 17;
+    if (probeSensorHook() != -1 || packets != 1) return 19;
     deviceCount = 2; discoveredPids[0] = 0xc1; discoveredPids[1] = 0xc0;
     if (discoveredPid(-1) || discoveredPid(2) || discoveredPid(0) != 0xc1 || discoveredPid(1) != 0xc0) return 2;
     puts("PASS 14 mock transport, TXID isolation & v1.15.09 BUSY checks; no device access.");

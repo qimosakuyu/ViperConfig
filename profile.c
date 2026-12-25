@@ -16,7 +16,7 @@ static void flushPendingDeviceChange(void) {
 
 static int profilePath(int save, wchar_t *path) {
     FileDialog d = {0};
-    HMODULE lib = LoadLibraryW(L"comdlg32.dll");
+    HMODULE lib = LoadLibraryExW(L"comdlg32.dll", NULL, 0x00000800);
     int ok = 0;
     BOOL (WINAPI *pick)(FileDialog *);
     if (!lib) return 0;
@@ -98,6 +98,12 @@ static int parseProfileFile(const wchar_t *path, int *outVer, int *outCount, int
     if (curve250Seen) *curve250Seen = 0;
     if (nodesSeen) *nodesSeen = 0;
     if (!f) return 0;
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return 0; }
+    {
+        long fileSize = ftell(f);
+        if (fileSize < 0 || fileSize > 65536L) { fclose(f); return 0; }
+    }
+    if (fseek(f, 0, SEEK_SET) != 0) { fclose(f); return 0; }
     if (!fgets(line, sizeof line, f)) { fclose(f); return 0; }
     len = strlen(line);
     while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = 0;
@@ -137,7 +143,7 @@ static int parseProfileFile(const wchar_t *path, int *outVer, int *outCount, int
         } else if (strcmp(word, "CustomCurve250") == 0) {
             char hex[CURVE_POINTS * 8 + 2];
             int k;
-            if (gotCurve250 || fscanf(f, "%2001s", hex) != 1 || strlen(hex) != CURVE_POINTS * 8) {
+            if (gotCurve250 || gotNodes || fscanf(f, "%2001s", hex) != 1 || strlen(hex) != CURVE_POINTS * 8) {
                 valid = 0; break;
             }
             for (k = 0; k < CURVE_POINTS; k++) {
@@ -160,7 +166,7 @@ static int parseProfileFile(const wchar_t *path, int *outVer, int *outCount, int
             if (curve250Seen) *curve250Seen = 1;
         } else if (strcmp(word, "CustomCurveNodes") == 0) {
             int n[5], k;
-            if (gotNodes || fscanf(f, "%d %d %d %d %d", &n[0], &n[1], &n[2], &n[3], &n[4]) != 5) {
+            if (gotNodes || gotCurve250 || fscanf(f, "%d %d %d %d %d", &n[0], &n[1], &n[2], &n[3], &n[4]) != 5) {
                 valid = 0; break;
             }
             for (k = 0; k < 5; k++) if (n[k] < 25 || n[k] > 300) { valid = 0; break; }

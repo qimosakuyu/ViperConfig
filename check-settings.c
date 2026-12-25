@@ -10,7 +10,7 @@ static B customCurveBuf[1000], customCurveActive[1000];
 static int customCurveSeq, customCurveCount = 250;
 static int badReg = -1, badRead = 0, dropSpiWriteAck = 0, writes = 0, badCmd = -1, mismatchMode = 0, badId = 0, pid = 0xc1;
 static B mapped[7]; static int mappedId = -1, mappedLayer = -1, shared = 88;
-static int profiles[2][3], angleOn[2], pct = 13, seconds = 300, rates[2] = {8, 8}, failPersistRate = 0;
+static int profiles[2][3], angleOn[2], pct = 13, seconds = 300, rates[2] = {8, 8}, failPersistRate = 0, failCurveStart = -1, mockCurveBadCount = 0;
 static int failRestoreCurve = 0, mismatchRestoreCurve = 0, dropEnterCustomAck = 0, mockAuthBadChk = 0, mockLodBadHdr = 0;
 static int rxLed = 1, rxConn = 1, rxSlots = 3, charging = 1, sent = 0;
 static B rxSlotVer[8] = {1, 15, 9, 0, 1, 14, 0, 0};
@@ -96,13 +96,14 @@ int command(int cls, int cmd, B *a, int n, B out[80]) {
         if (cmd == 0x93 && n >= 5) {
             int total = a[2], start = a[3], cnt = a[4];
             if (a[1] != 3 || total > 250 || total > customCurveCount || start + cnt > total || n < 5 + cnt * 4) return 0;
-            out[0] = a[0]; out[1] = a[1]; out[2] = a[2]; out[3] = a[3]; out[4] = a[4];
+            out[0] = a[0]; out[1] = a[1]; out[2] = (B)(mockCurveBadCount ? 100 : a[2]); out[3] = a[3]; out[4] = a[4];
             memcpy(out + 5, customCurveBuf + start * 4, cnt * 4);
             return 1;
         }
         if (cmd == 0x13 && n >= 5) {
             int total = a[2], start = a[3], cnt = a[4];
             if (a[1] != 3 || total > 250 || start + cnt > total || n < 5 + cnt * 4) return 0;
+            if (start == failCurveStart) { failCurveStart = -1; return 0; }
             if (start != customCurveSeq) return 0;
             ++writes;
             customCurveCount = total;
@@ -239,6 +240,7 @@ int main(void) {
     CHECK(!writeSetting(1, 3) && writes == w); CHECK(!writeSetting(10, (2 << 8) | 2) && writes == w);
     CHECK(writeSetting(1, 0)); CHECK(readSetting(10, &v) && v == ((26 << 8) | 25));
     mismatchMode = 1; CHECK(!writeSetting(10, (2 << 8) | 1)); mismatchMode = 0;
+    CHECK(readSetting(1, &v) && v == 0);
     CHECK(writeSetting(10, (2 << 8) | 1)); CHECK(writeSetting(1, 2)); badCmd = 3; CHECK(!writeSetting(10, (2 << 8) | 1)); badCmd = -1;
 
     CHECK(writeSetting(6, 1) && readSetting(6, &v) && v == 1);
@@ -254,8 +256,8 @@ int main(void) {
 
     /* P1-04: Wireless dual-selector polling rate persistence & stored readback */
     failPersistRate = 1;
-    CHECK(!writeSetting(0, 4000) && rates[0] == 2 && rates[1] == 8);
-    CHECK(readSetting(0, &v) && v == 4000 && readWirelessRateStored(&v) && v == 1000);
+    CHECK(!writeSetting(0, 4000) && rates[0] == 8 && rates[1] == 8);
+    CHECK(readSetting(0, &v) && v == 1000 && readWirelessRateStored(&v) && v == 1000);
     failPersistRate = 0;
     CHECK(writeSetting(0, 4000) && rates[0] == 2 && rates[1] == 2 && readWirelessRateStored(&v) && v == 4000);
     w = writes; CHECK(writeSetting(0, 4000) && writes == w);
@@ -364,6 +366,18 @@ int main(void) {
         CHECK(!writeCustomCurve(curveIn));
         mismatchRestoreCurve = 0;
         profiles[0][1] = 3;
+        mockCurveBadCount = 1;
+        CHECK(!readCustomCurve(curveOut));
+        mockCurveBadCount = 0;
+        {
+            float saved[CURVE_POINTS], attempt[CURVE_POINTS];
+            CHECK(readCustomCurve(saved));
+            for (ci = 0; ci < CURVE_POINTS; ci++) attempt[ci] = 2.0f;
+            failCurveStart = 16;
+            CHECK(!writeCustomCurve(attempt));
+            failCurveStart = -1;
+            CHECK(readCustomCurve(curveOut) && memcmp(curveOut, saved, sizeof saved) == 0);
+        }
 
         /* P2-01: protocol range [0.10, 5.00] allowed cleanly; out-of-range and NaN rejected */
         curveIn[0] = 0.15f; curveIn[1] = 4.50f;

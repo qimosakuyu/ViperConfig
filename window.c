@@ -683,6 +683,13 @@ static LRESULT CALLBACK windowProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             else SetTimer(w, 9, 600, NULL);
         }
         break;
+    case WM_POWERBROADCAST:
+        if (!offline && (wp == PBT_APMRESUMEAUTOMATIC || wp == PBT_APMRESUMESUSPEND)) {
+            if (busy || dialogOpen) changePending = 1;
+            else { SetTimer(w, 9, 1200, NULL); SetTimer(w, 11, 4200, NULL); }
+            return TRUE;
+        }
+        break;
     case WM_INPUT: sampleTiming((HRAWINPUT)lp); break;
     case WM_TIMER:
         if (wp == 10) {
@@ -701,6 +708,11 @@ static LRESULT CALLBACK windowProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
                     status(tr(L"Device list changed. Refresh after reviewing your edits.", L"设备列表已变化，请核对编辑后刷新。"));
                 else refresh(selectedPath, SCAN);
             }
+            return 0;
+        }
+        if (wp == 11) {
+            KillTimer(w, 11);
+            if (!offline && !online && !busy && !dialogOpen && !awaitingChange()) refresh(selectedPath, SCAN);
             return 0;
         }
         break;

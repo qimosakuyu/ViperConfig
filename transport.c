@@ -74,10 +74,14 @@ static void enterTransport(void) {
     EnterCriticalSection(&guard);
 }
 
+#ifndef LOAD_LIBRARY_SEARCH_SYSTEM32
+#define LOAD_LIBRARY_SEARCH_SYSTEM32 0x00000800
+#endif
+
 static int loadApi(void) {
     if (api.ready) return 1;
-    api.hid = LoadLibraryW(L"hid.dll");
-    api.setup = LoadLibraryW(L"setupapi.dll");
+    api.hid = LoadLibraryExW(L"hid.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    api.setup = LoadLibraryExW(L"setupapi.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!api.hid || !api.setup) goto fail;
     api.guid = (HidGuidFn)(void *)GetProcAddress(api.hid, "HidD_GetHidGuid");
     api.attributes = (HidAttrFn)(void *)GetProcAddress(api.hid, "HidD_GetAttributes");
@@ -231,7 +235,7 @@ static int exchangeStatus(HANDLE h, int txid, int cls, int cmd, const BYTE *args
             matched = matches(r, t);
             if (matched && replyStatus) *replyStatus = r[1];
             if (matched && cls == 0x0b && cmd == 0x86 &&
-                r[1] == 3 && r[9] == 0xbb) {
+                r[1] == 3 && r[6] >= 1 && r[6] <= ARG_BYTES && r[9] == 0xbb) {
                 /* v1.15.09 explicit SPI BUSY: lock was not acquired, safe to retry this attempt. */
                 if (replyStatus) *replyStatus = 1;
                 busyReply = 1;
@@ -239,7 +243,7 @@ static int exchangeStatus(HANDLE h, int txid, int cls, int cmd, const BYTE *args
             }
             if (matched && r[1] == 2) {
                 int rlen = r[6];
-                if (rlen > ARG_BYTES || (cls == 0x0b && cmd == 0x86 && rlen < (t[9] == 0x1f ? 17 : 4))) {
+                if (rlen < 0 || rlen > ARG_BYTES || (cls == 0x0b && cmd == 0x86 && rlen < (t[9] == 0x1f ? 17 : 4))) {
                     if (replyStatus) *replyStatus = -1;
                     return 0;
                 }
@@ -251,11 +255,11 @@ static int exchangeStatus(HANDLE h, int txid, int cls, int cmd, const BYTE *args
                 }
                 if (out) {
                     memset(out, 0, ARG_BYTES);
-                    if (rlen > 0) memcpy(out, r + 9, rlen);
+                    if (rlen > 0 && rlen <= ARG_BYTES) memcpy(out, r + 9, rlen);
                 }
                 return 1;
             }
-            if (matched && r[1] != 1) break;
+            if (matched && r[1] != 0 && r[1] != 1) break;
             if (matched && r[1] == 1 && cls == 0x0b && cmd == 0x86) break;
             Sleep(15);
         }
@@ -263,7 +267,7 @@ static int exchangeStatus(HANDLE h, int txid, int cls, int cmd, const BYTE *args
            (proving the write did not execute). Any timeout/unknown stops immediately. */
         if (busyReply) continue;
         if (!readOnly) break;
-        if (matched && r[1] != 1 && r[1] != 4) break;
+        if (matched && r[1] != 0 && r[1] != 1 && r[1] != 4) break;
     }
     return 0;
 }

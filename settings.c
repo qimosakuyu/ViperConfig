@@ -281,17 +281,25 @@ int readWirelessRateStored(int *rate)
 
 static int polling(int write, int value, int *result)
 {
-    Byte args[2] = {0}, out[80];
-    int wireless = connectedPid() == 0xc1, i, code, stored;
+    Byte args[2] = {0}, out[80], prevCode = 0;
+    int wireless = connectedPid() == 0xc1, i, j, code, stored, prevRate = 0;
     if (!wireless && connectedPid() != 0xc0) return 0;
     if (write) {
         if (wireless) {
             for (i = 0; i < 7 && wirelessRates[i] != value; ++i) {}
             if (i == 7) return 0;
+            if (!readWirelessRate(0, &prevRate)) return 0;
+            for (j = 0; j < 7 && wirelessRates[j] != prevRate; ++j) {}
+            if (j == 7) return 0;
+            prevCode = (Byte)(1 << j);
             args[0] = 0; args[1] = (Byte)(1 << i);
             if (!command(0, 0x40, args, 2, out)) return 0;
             args[0] = 1;
-            if (!command(0, 0x40, args, 2, out)) return 0;
+            if (!command(0, 0x40, args, 2, out)) {
+                args[0] = 0; args[1] = prevCode;
+                command(0, 0x40, args, 2, out);
+                return 0;
+            }
         } else {
             if (value != 125 && value != 500 && value != 1000) return 0;
             args[0] = (Byte)(1000 / value);
@@ -299,10 +307,13 @@ static int polling(int write, int value, int *result)
         }
     }
     if (wireless) {
-        if (!readWirelessRate(0, result)) return 0;
-        if (write) {
-            if (*result != value) return 0;
-            if (!readWirelessRate(1, &stored) || stored != value) return 0;
+        if (!readWirelessRate(0, result) ||
+            (write && (*result != value || !readWirelessRate(1, &stored) || stored != value))) {
+            if (write) {
+                args[0] = 0; args[1] = prevCode;
+                command(0, 0x40, args, 2, out);
+            }
+            return 0;
         }
         return 1;
     }
@@ -353,28 +364,48 @@ static int readLod(int key, int *v)
     return 1;
 }
 
+static void restoreLod(int mode, int sym, int hasPair, int liftIdx, int landIdx)
+{
+    Byte ra[4] = {0, 4, (Byte)mode, (Byte)(mode == 1 ? sym : 0)}, rout[80];
+    command(11, 11, ra, 4, rout);
+    if (mode == 4 && hasPair) writeLodPair(liftIdx, landIdx, rout);
+}
+
 static int setLod(int key, int v)
 {
-    Byte a[4] = {0, 4, 1, 0}, out[80];
+    Byte a[4] = {0, 4, 1, 0}, out[80], pairOut[80];
     int lift = v >> 8, land = v & 255, actual, curMode, curSym;
+    int beforeMode, beforeSym, hasBeforePair = 0, beforeLift = 0, beforeLand = 0;
     if (key == 1 && (v < 0 || v > 2)) return 0;
     if (key == 10 && (lift < 2 || lift > 26 || land < 1 || land >= lift)) return 0;
     if (!lodMode(out)) return 0;
     curMode = out[2]; curSym = out[3];
-    if (key == 1 && curMode == 1 && curSym == v) return 1;
-    if (key == 10 && curMode == 4) {
-        if (lodPair(out) && out[3] == lift - 1 && out[4] == land - 1) return 1;
+    beforeMode = curMode; beforeSym = curSym;
+    if (beforeMode == 4 && lodPair(pairOut)) {
+        hasBeforePair = 1; beforeLift = pairOut[3]; beforeLand = pairOut[4];
     }
+    if (key == 1 && curMode == 1 && curSym == v) return 1;
+    if (key == 10 && curMode == 4 && hasBeforePair &&
+        beforeLift == lift - 1 && beforeLand == land - 1) return 1;
     if (!command(11, 3, a, 3, out) && curMode != 4) return 0;
     a[2] = (Byte)(key == 1 ? 1 : 4); a[3] = (Byte)(key == 1 ? v : 0);
     if (!command(11, 11, a, 4, out)) {
-        if (!(curMode == a[2] && (key == 10 || curSym == a[3]))) return 0;
+        if (!(curMode == a[2] && (key == 10 || curSym == a[3]))) {
+            restoreLod(beforeMode, beforeSym, hasBeforePair, beforeLift, beforeLand);
+            return 0;
+        }
     }
     if (key == 10) {
-        if (!writeLodPair(lift - 1, land - 1, out)) return 0;
+        if (!writeLodPair(lift - 1, land - 1, out) || !lodMode(out) || out[2] != 4) {
+            restoreLod(beforeMode, beforeSym, hasBeforePair, beforeLift, beforeLand);
+            return 0;
+        }
     }
-    if (key == 10 && (!lodMode(out) || out[2] != 4)) return 0;
-    return readLod(key, &actual) && actual == v;
+    if (!readLod(key, &actual) || actual != v) {
+        restoreLod(beforeMode, beforeSym, hasBeforePair, beforeLift, beforeLand);
+        return 0;
+    }
+    return 1;
 }
 
 /* Native angle and dynamic settings support current-state selector 0
@@ -549,7 +580,7 @@ int readCustomCurve(float pts[CURVE_POINTS])
         memset(a, 0, sizeof a);
         a[0] = 0; a[1] = 3; a[2] = CURVE_POINTS; a[3] = (Byte)start; a[4] = (Byte)chunk;
         if (!command(11, 0x93, a, 5 + chunk * 4, out)) return 0;
-        if (out[1] != 3 || out[3] != (Byte)start || out[4] != (Byte)chunk) return 0;
+        if (out[1] != 3 || out[2] != CURVE_POINTS || out[3] != (Byte)start || out[4] != (Byte)chunk) return 0;
         for (i = 0; i < chunk; i++) {
             float fv;
             memcpy(&fv, out + 5 + i * 4, 4);
@@ -570,16 +601,34 @@ static int restoreCurveMode(int prevMode)
     return sensorNative(11, 0, &actual) && actual == prevMode;
 }
 
+static int writeCurveChunks(const float pts[CURVE_POINTS])
+{
+    Byte a[69], out[80];
+    int start, chunk, i;
+    a[0] = 0; a[1] = 3;
+    if (!command(11, 0x11, a, 2, out)) return 0;
+    for (start = 0; start < CURVE_POINTS; start += 16) {
+        chunk = CURVE_POINTS - start;
+        if (chunk > 16) chunk = 16;
+        a[0] = 1; a[1] = 3; a[2] = CURVE_POINTS; a[3] = (Byte)start; a[4] = (Byte)chunk;
+        for (i = 0; i < chunk; i++) memcpy(a + 5 + i * 4, &pts[start + i], 4);
+        if (!command(11, 0x13, a, 5 + chunk * 4, out)) return 0;
+    }
+    return 1;
+}
+
 int writeCustomCurve(const float pts[CURVE_POINTS])
 {
     Byte a[69], out[80];
-    float verify[CURVE_POINTS];
-    int start, chunk, i, prevMode = -1, ok = 0;
+    float orig[CURVE_POINTS], verify[CURVE_POINTS];
+    int start, chunk, i, prevMode = -1, hasOrig = 0, wroteAny = 0, ok = 0;
     if (!pts) return 0;
     for (i = 0; i < CURVE_POINTS; i++) {
         if (!validCurveFloat(pts[i])) return 0;
     }
     if (!sensorNative(11, 0, &prevMode) || prevMode < 0 || prevMode > 3) return 0;
+    hasOrig = readCustomCurve(orig);
+    if (prevMode == 3 && !hasOrig) return 0;
     a[0] = 0; a[1] = 3;
     if (!command(11, 0x11, a, 2, out)) goto cleanup;
     for (start = 0; start < CURVE_POINTS; start += 16) {
@@ -587,11 +636,13 @@ int writeCustomCurve(const float pts[CURVE_POINTS])
         if (chunk > 16) chunk = 16;
         a[0] = 1; a[1] = 3; a[2] = CURVE_POINTS; a[3] = (Byte)start; a[4] = (Byte)chunk;
         for (i = 0; i < chunk; i++) memcpy(a + 5 + i * 4, &pts[start + i], 4);
+        wroteAny = 1;
         if (!command(11, 0x13, a, 5 + chunk * 4, out)) goto cleanup;
     }
     if (!readCustomCurve(verify) || memcmp(verify, pts, CURVE_POINTS * sizeof(float)) != 0) goto cleanup;
     ok = 1;
 cleanup:
+    if (!ok && hasOrig && wroteAny) writeCurveChunks(orig);
     if (!restoreCurveMode(prevMode)) return 0;
     return ok;
 }

@@ -9,7 +9,7 @@ static int containerId(LPCWSTR path,GUID *value){
  BOOL(WINAPI *detail)(HANDLE,InterfaceInfo*,void*,DWORD,DWORD*,InterfaceInfo*);
  BOOL(WINAPI *property)(HANDLE,InterfaceInfo*,const Property*,DWORD*,BYTE*,DWORD,DWORD*,DWORD);
  BOOL(WINAPI *destroy)(HANDLE);
- if(!lib)lib=LoadLibraryW(L"setupapi.dll");
+ if(!lib)lib=LoadLibraryExW(L"setupapi.dll",NULL,0x00000800);
  if(!lib)return 0;
  create=(void*)GetProcAddress(lib,"SetupDiCreateDeviceInfoList");open=(void*)GetProcAddress(lib,"SetupDiOpenDeviceInterfaceW");
  detail=(void*)GetProcAddress(lib,"SetupDiGetDeviceInterfaceDetailW");property=(void*)GetProcAddress(lib,"SetupDiGetDevicePropertyW");destroy=(void*)GetProcAddress(lib,"SetupDiDestroyDeviceInfoList");
