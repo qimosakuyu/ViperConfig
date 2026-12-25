@@ -94,9 +94,9 @@
 
 - **开了有什么用（ON）**: 使用多套配置档与 --selftest：不同游戏一键切换整套参数，并可随时导出诊断日志排查通信问题。
 - **关了有什么用（OFF）**: 单配置即开即用：改完直接关闭软件，零后台常驻进程、零内存占用。
-- **专业术语说明**: 纯 Win32 C 单文件架构（约 230KB，无 .NET/Electron/常驻服务），支持本地配置持久化与无硬件离线自检（--selftest --zh / --en）。
+- **专业术语说明**: 纯 Win32 C 单文件架构（约 237KB，无 .NET/Electron/常驻服务），支持本地配置持久化与无硬件离线自检（--selftest --zh / --en）。
 - **大白话说明**: 整个驱动就是一个两百多 KB 的小单文件，不装雷云、不开后台服务、不占内存。调完直接关掉就行，也能存几套方案给不同游戏切着用。
-- **English Guide**: **Zero-Bloat Standalone EXE (~230 KB):** Pure Win32 C with no background daemon, no telemetry, multi-profile save/load, and built-in offline diagnostics (--selftest).
+- **English Guide**: **Zero-Bloat Standalone EXE (~237 KB):** Pure Win32 C with no background daemon, no telemetry, multi-profile save/load, and built-in offline diagnostics (--selftest).
 
 ## 3. 使用说明与安全回滚 / Usage & Safe Rollback Guide
 
