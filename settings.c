@@ -313,6 +313,8 @@ static int polling(int write, int value, int *result)
             if (write) {
                 args[0] = 0; args[1] = prevCode;
                 command(0, 0x40, args, 2, out);
+                args[0] = 1; args[1] = prevCode;
+                command(0, 0x40, args, 2, out);
             }
             return 0;
         }
