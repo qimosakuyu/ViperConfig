@@ -107,8 +107,12 @@ static int parseProfileFile(const wchar_t *path, int *outVer, int *outCount, int
     if (!fgets(line, sizeof line, f)) { fclose(f); return 0; }
     len = strlen(line);
     while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = 0;
-    if (strcmp(line, "ViperProfile 1") == 0) ver = 1;
-    else if (strcmp(line, "ViperProfile 2") == 0) ver = 2;
+    {
+        const char *hdr = line;
+        if ((unsigned char)hdr[0] == 0xEF && (unsigned char)hdr[1] == 0xBB && (unsigned char)hdr[2] == 0xBF) hdr += 3;
+        if (strcmp(hdr, "ViperProfile 1") == 0) ver = 1;
+        else if (strcmp(hdr, "ViperProfile 2") == 0 || strcmp(hdr, "RazerProfile 2") == 0) ver = 2;
+    }
     if (!ver || fscanf(f, "Stages %d %d", &count, &active) != 2) {
         fclose(f); return 0;
     }

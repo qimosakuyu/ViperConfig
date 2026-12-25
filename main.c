@@ -267,7 +267,8 @@ static DWORD WINAPI perform(void *arg) {
         }
         if (job.copyMap && !job.failed) {
             int l = job.layer, t = job.targetRow, d = job.sourceRow;
-            if (copyAssignment(l, job.before.ids[l][t], job.before.ids[l][d],
+            if (l >= 0 && l <= 1 && t >= 0 && t < 8 && d >= 0 && d < 8 &&
+                copyAssignment(l, job.before.ids[l][t], job.before.ids[l][d],
                                job.before.records[l][t], job.before.records[l][d])) {
                 job.applied++; job.mapSucceeded = 1;
             } else {
@@ -631,6 +632,7 @@ static int collectInto(Job *dst) {
     if (mapDirty && state.mapOK[0] && state.mapOK[1]) {
         dst->copyMap = 1; dst->layer = mapLayer; dst->targetRow = mapTarget; dst->sourceRow = mapDonor;
     }
+    if (pendingCount < 0 || pendingCount > 5) return 0;
     memcpy(dst->desiredTable, state.table, 38);
     dst->desiredTable[2] = (unsigned char)pendingCount;
     for (k = 0; k < pendingCount; k++) {

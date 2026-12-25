@@ -27,10 +27,14 @@ int readSetting(int key, int *value);
 int writeSetting(int key, int value);
 int lastPresetRollbackFailed(void);
 void clearPresetRollbackFailed(void);
+int lastLodRollbackFailed(void);
+void clearLodRollbackFailed(void);
 int readCurveThreshold(int mode, int *value);
 int writeCurveThreshold(int mode, int value);
 int readCustomCurve(float pts[CURVE_POINTS]);
 int writeCustomCurve(const float pts[CURVE_POINTS]);
+int lastCurveRestoreFailed(void);
+void clearCurveRestoreFailed(void);
 
 
 typedef struct {

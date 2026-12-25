@@ -65,9 +65,10 @@ int readActiveStage(int *stage)
 
 int writeActiveStage(int stage)
 {
-    Byte a[1], out[80];
+    Byte a[1], table[38], out[80];
     int cur;
     if (stage < 1 || stage > 5) return 0;
+    if (!readStages(table) || stage > table[2]) return 0;
     if (!readActiveStage(&cur)) return 0;
     if (cur == stage) return 1;
     a[0] = (Byte)stage;
@@ -301,7 +302,7 @@ static int polling(int write, int value, int *result)
                 return 0;
             }
         } else {
-            if (value != 125 && value != 500 && value != 1000) return 0;
+            if (value != 125 && value != 250 && value != 500 && value != 1000) return 0;
             args[0] = (Byte)(1000 / value);
             if (!command(0, 5, args, 1, out)) return 0;
         }
@@ -320,7 +321,7 @@ static int polling(int write, int value, int *result)
     args[0] = 0;
     if (!command(0, 0x85, args, 1, out)) return 0;
     code = out[0];
-    if (code != 1 && code != 2 && code != 8) return 0;
+    if (code != 1 && code != 2 && code != 4 && code != 8) return 0;
     *result = 1000 / code;
     return !write || *result == value;
 }
@@ -364,11 +365,24 @@ static int readLod(int key, int *v)
     return 1;
 }
 
+static int lodRollbackFailed = 0;
+
+int lastLodRollbackFailed(void)
+{
+    return lodRollbackFailed;
+}
+
+void clearLodRollbackFailed(void)
+{
+    lodRollbackFailed = 0;
+}
+
 static void restoreLod(int mode, int sym, int hasPair, int liftIdx, int landIdx)
 {
     Byte ra[4] = {0, 4, (Byte)mode, (Byte)(mode == 1 ? sym : 0)}, rout[80];
-    command(11, 11, ra, 4, rout);
-    if (mode == 4 && hasPair) writeLodPair(liftIdx, landIdx, rout);
+    int ok = command(11, 11, ra, 4, rout);
+    if (mode == 4 && hasPair) ok = writeLodPair(liftIdx, landIdx, rout) && ok;
+    if (!ok) lodRollbackFailed = 1;
 }
 
 static int setLod(int key, int v)
@@ -557,16 +571,23 @@ int readCurveThreshold(int mode, int *v)
 int writeCurveThreshold(int mode, int v)
 {
     Byte a[3], out[80];
-    int cur, stored;
+    int cur, stored, checkCur, checkStored;
     if (mode < 0 || mode > 3 || v < 0 || v > CURVE_MAX_THRESHOLD) return 0;
     if (!curveThresholdSelector(0, mode, &cur) || !curveThresholdSelector(1, mode, &stored)) return 0;
     if (cur == v && stored == v) return 1;
     a[0] = 1; a[1] = (Byte)mode; a[2] = (Byte)v;
     if (!command(11, 0x12, a, 3, out)) return 0;
     a[0] = 0; a[1] = (Byte)mode; a[2] = (Byte)v;
-    if (!command(11, 0x12, a, 3, out)) return 0;
-    return curveThresholdSelector(1, mode, &stored) && stored == v &&
-           curveThresholdSelector(0, mode, &cur) && cur == v;
+    if (!command(11, 0x12, a, 3, out) ||
+        !curveThresholdSelector(1, mode, &checkStored) || checkStored != v ||
+        !curveThresholdSelector(0, mode, &checkCur) || checkCur != v) {
+        a[0] = 1; a[1] = (Byte)mode; a[2] = (Byte)stored;
+        if (!command(11, 0x12, a, 3, out)) presetRollbackFailed = 1;
+        a[0] = 0; a[1] = (Byte)mode; a[2] = (Byte)cur;
+        if (!command(11, 0x12, a, 3, out)) presetRollbackFailed = 1;
+        return 0;
+    }
+    return 1;
 }
 
 int readCustomCurve(float pts[CURVE_POINTS])
@@ -617,6 +638,18 @@ static int writeCurveChunks(const float pts[CURVE_POINTS])
     return 1;
 }
 
+static int curveRestoreFailed = 0;
+
+int lastCurveRestoreFailed(void)
+{
+    return curveRestoreFailed;
+}
+
+void clearCurveRestoreFailed(void)
+{
+    curveRestoreFailed = 0;
+}
+
 int writeCustomCurve(const float pts[CURVE_POINTS])
 {
     Byte a[69], out[80];
@@ -630,7 +663,10 @@ int writeCustomCurve(const float pts[CURVE_POINTS])
     hasOrig = readCustomCurve(orig);
     if (prevMode == 3 && !hasOrig) return 0;
     a[0] = 0; a[1] = 3;
-    if (!command(11, 0x11, a, 2, out)) goto cleanup;
+    if (!command(11, 0x11, a, 2, out)) {
+        if (!restoreCurveMode(prevMode)) curveRestoreFailed = 1;
+        return 0;
+    }
     for (start = 0; start < CURVE_POINTS; start += 16) {
         chunk = CURVE_POINTS - start;
         if (chunk > 16) chunk = 16;
@@ -642,8 +678,16 @@ int writeCustomCurve(const float pts[CURVE_POINTS])
     if (!readCustomCurve(verify) || memcmp(verify, pts, CURVE_POINTS * sizeof(float)) != 0) goto cleanup;
     ok = 1;
 cleanup:
-    if (!ok && hasOrig && wroteAny) writeCurveChunks(orig);
-    if (!restoreCurveMode(prevMode)) return 0;
+    if (!ok && hasOrig && wroteAny) {
+        if (!writeCurveChunks(orig) || !readCustomCurve(verify) ||
+            memcmp(verify, orig, CURVE_POINTS * sizeof(float)) != 0) {
+            curveRestoreFailed = 1;
+        }
+    }
+    if (!restoreCurveMode(prevMode)) {
+        curveRestoreFailed = 1;
+        return 0;
+    }
     return ok;
 }
 

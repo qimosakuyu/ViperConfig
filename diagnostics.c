@@ -63,7 +63,7 @@ static void timingSummary(wchar_t *s,size_t capacity){
     if(v<now.QuadPart-2*frequency.QuadPart)continue;
     if(prev){sortedTimes[n++]=v-prev;total+=v-prev;}prev=v;
  }
- if(n<2||!total){lstrcpyW(s,tr(L"Move the selected mouse continuously.",L"请连续移动所选鼠标。"));return;}
+ if(n<2||!total){lstrcpynW(s,tr(L"Move the selected mouse continuously.",L"请连续移动所选鼠标。"),(int)capacity);return;}
  qsort(sortedTimes,n,sizeof *sortedTimes,compareTime);
  formatWide(s,capacity,L"%.0f Hz     n = %d\r\nP50  %.3f ms     P95  %.3f ms     P99  %.3f ms",(double)n*frequency.QuadPart/total,n,ms*sortedTimes[(n-1)/2],ms*sortedTimes[(n-1)*95/100],ms*sortedTimes[(n-1)*99/100]);
 }

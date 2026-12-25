@@ -58,7 +58,7 @@ static struct {
 } api;
 
 static CRITICAL_SECTION guard;
-static LONG guardState;
+static volatile LONG guardState;
 static HANDLE active = INVALID_HANDLE_VALUE;
 static int activePid, deviceCount;
 static int discoveredPids[DEVICE_LIMIT];
@@ -66,10 +66,15 @@ wchar_t deviceNames[DEVICE_LIMIT][128];
 wchar_t devicePaths[DEVICE_LIMIT][512];
 
 static void enterTransport(void) {
-    while (InterlockedCompareExchange(&guardState, 1, 0) == 1) Sleep(0);
-    if (guardState == 1) {
-        InitializeCriticalSection(&guard);
-        InterlockedExchange(&guardState, 2);
+    for (;;) {
+        LONG prev = InterlockedCompareExchange(&guardState, 1, 0);
+        if (prev == 0) {
+            InitializeCriticalSection(&guard);
+            InterlockedExchange(&guardState, 2);
+            break;
+        }
+        if (prev == 2) break;
+        Sleep(0);
     }
     EnterCriticalSection(&guard);
 }
@@ -155,9 +160,12 @@ static void addInterface(const wchar_t *path) {
     if (n >= 80) n = 79;
     memcpy(id, instance, n * sizeof(wchar_t));
     id[n] = 0;
-    lstrcpyW(deviceNames[deviceCount], pid == 0xc0 ? L"Viper V3 Pro USB  " : L"Viper V3 Pro Wireless  ");
-    lstrcatW(deviceNames[deviceCount], id);
-    lstrcpyW(devicePaths[deviceCount], path);
+    lstrcpynW(deviceNames[deviceCount], pid == 0xc0 ? L"Viper V3 Pro USB  " : L"Viper V3 Pro Wireless  ", 128);
+    {
+        int curLen = lstrlenW(deviceNames[deviceCount]);
+        if (curLen < 127) lstrcpynW(deviceNames[deviceCount] + curLen, id, 128 - curLen);
+    }
+    lstrcpynW(devicePaths[deviceCount], path, 512);
     discoveredPids[deviceCount] = pid;
     ++deviceCount;
 }
@@ -290,7 +298,11 @@ int probeSensorHook(void) {
 }
 
 int discoveredPid(int index) {
-    return index >= 0 && index < deviceCount ? discoveredPids[index] : 0;
+    int p;
+    enterTransport();
+    p = (index >= 0 && index < deviceCount) ? discoveredPids[index] : 0;
+    LeaveCriticalSection(&guard);
+    return p;
 }
 
 static void closeActive(void) {

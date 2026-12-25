@@ -11,7 +11,7 @@ static int customCurveSeq, customCurveCount = 250;
 static int badReg = -1, badRead = 0, dropSpiWriteAck = 0, writes = 0, badCmd = -1, mismatchMode = 0, badId = 0, pid = 0xc1;
 static B mapped[7]; static int mappedId = -1, mappedLayer = -1, shared = 88;
 static int profiles[2][3], angleOn[2], pct = 13, seconds = 300, rates[2] = {8, 8}, failPersistRate = 0, failCurveStart = -1, mockCurveBadCount = 0;
-static int failRestoreCurve = 0, mismatchRestoreCurve = 0, dropEnterCustomAck = 0, mockAuthBadChk = 0, mockLodBadHdr = 0;
+static int failRestoreCurve = 0, mismatchRestoreCurve = 0, dropEnterCustomAck = 0, mockAuthBadChk = 0, mockLodBadHdr = 0, allowMockInvalidStage = 0;
 static int rxLed = 1, rxConn = 1, rxSlots = 3, charging = 1, sent = 0;
 static B rxSlotVer[8] = {1, 15, 9, 0, 1, 14, 0, 0};
 #define CHECK(x) do { ++sent; if (!(x)) { printf("FAIL line %d: %s\n", __LINE__, #x); exit(2); } } while (0)
@@ -58,7 +58,7 @@ int command(int cls, int cmd, B *a, int n, B out[80]) {
     }
     if (cls == 4 && n == 1) {
         if (cmd == 0x80) { out[0] = activeStage; return 1; }
-        if (cmd == 0x00) { if (a[0] < 1 || a[0] > stages[2]) return 0; ++writes; activeStage = a[0]; return 1; }
+        if (cmd == 0x00) { if (!allowMockInvalidStage && (a[0] < 1 || a[0] > stages[2])) return 0; ++writes; activeStage = a[0]; return 1; }
     }
     if (cls == 4 && n == 80) {
         if (a[0] != 1) return 0;
