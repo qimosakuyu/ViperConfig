@@ -46,7 +46,7 @@ static void sampleTiming(HRAWINPUT input){
  device=raw.header.hDevice;if(!device||(picked&&picked!=device))return;
  if(!picked){
     for(i=0;i<ignoredCount;i++)if(ignored[i]==device)return;
-    if(rawName(device,RIDI_DEVICENAME,path,&chars)==(UINT)-1||!containerId(path,&id)||memcmp(&id,&target,sizeof id)){
+    if(rawName(device,RIDI_DEVICENAME,path,&chars)==(UINT)-1||chars==0||chars>512||(path[chars<512?chars:511]=0,!containerId(path,&id))||memcmp(&id,&target,sizeof id)){
         if(ignoredCount<16)ignored[ignoredCount++]=device;
         return;
     }

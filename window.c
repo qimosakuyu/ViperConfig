@@ -1166,7 +1166,7 @@ out:
 int WINAPI WinMain(HINSTANCE instance, HINSTANCE prev, LPSTR commandLine, int show) {
     WNDCLASSW wc = {0}; MSG msg; RECT rect; HWND w;
     int selftest = strstr(commandLine, "--selftest") != NULL;
-    HMODULE cc = LoadLibraryW(L"comctl32.dll"); void (WINAPI *init)(void);
+    HMODULE cc = LoadLibraryExW(L"comctl32.dll", NULL, 0x00000800); void (WINAPI *init)(void);
     BOOL (WINAPI *aware)(void) = (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetProcessDPIAware");
     (void)prev;
     if (aware) aware();
