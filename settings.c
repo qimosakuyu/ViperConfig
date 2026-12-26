@@ -80,7 +80,8 @@ int readCharging(int *charging)
 {
     Byte a[2] = {0}, out[80];
     if (!charging || !command(7, 0x84, a, 2, out)) return 0;
-    *charging = out[1] ? 1 : 0;
+    if (out[1] > 1) return 0;
+    *charging = out[1];
     return 1;
 }
 
