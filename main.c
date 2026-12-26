@@ -329,7 +329,7 @@ static void refresh(const wchar_t *path, enum Action a) {
     wchar_t saved[512] = {0};
     if (path) lstrcpynW(saved, path, 512);
     memset(&job, 0, sizeof job);
-    lstrcpyW(job.wanted, saved);
+    lstrcpynW(job.wanted, saved, (int)(sizeof(job.wanted) / sizeof(job.wanted[0])));
     job.count = deviceCount;
     prepareReconnectDraftJob(&job);
     begin(a);
