@@ -1188,7 +1188,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE prev, LPSTR commandLine, int sh
         DWORD style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
         AdjustWindowRect(&rect, style, FALSE);
         w = CreateWindowExW(WS_EX_CONTROLPARENT, wc.lpszClassName,
-            offline ? L"Viper V3 Pro Configuration Tool — Offline Preview" : L"Viper V3 Pro Configuration Tool",
+            offline ? L"Viper V3 Pro Configuration Tool — Offline Preview" : L"Viper V3 Pro Configuration Tool v1.15.09-r5-rc1",
             style, CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top,
             NULL, NULL, instance, NULL);
     }
