@@ -60,7 +60,7 @@ An offline, single-file native Win32 x64 configuration utility for the Razer Vip
 
 ## 免责声明 / Disclaimer
 
-本项目为独立社区开源工具，与 Razer、PixArt 及 Endgame Gear 无任何隶属或背书关系。发布包仅含主机端工具与源码，不含厂商固件或升级器。修改板载配置请自担风险。
+本项目为独立社区开源工具，与 Razer 及 PixArt 无任何隶属或背书关系。发布包仅含主机端工具与源码，不含厂商固件或升级器。修改板载配置请自担风险。
 
 ## 中英使用说明与功能详解 / Bilingual Usage & Feature Guide
 
