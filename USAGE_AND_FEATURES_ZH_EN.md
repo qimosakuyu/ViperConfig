@@ -66,14 +66,6 @@
 - **大白话说明**: 打狙架点不动时，原厂鼠标过一会儿会让传感器打个盹，突然出人拉枪那一下会慢半拍。开了禁用休眠就是让传感器一直瞪大眼睛不睡觉，架枪秒拉最跟手；代价是无线掉电会明显变快。
 - **English Guide**: **ON:** Forces the sensor to stay in active Run mode (sensor reg 0:0x40 bit7), eliminating wake-up lag after holding an angle stationary. **OFF (Stock):** Allows automatic Rest1/2/3 sleep states for much longer wireless battery life.
 
-### 2.8 波纹控制 / Ripple Control
-
-- **开了有什么用（ON）**: 开启波纹控制：对超高 DPI（如 6400+）下的高频光学噪点做平滑滤波，减少光标微小锯齿抖动。
-- **关了有什么用（OFF）**: 关闭波纹控制（低中 DPI 推荐）：零滤波延迟，传感器原始位移直接输出，微调最干脆。
-- **专业术语说明**: 启用传感器内部高 CPI 平滑滤波器以抑制超高分辨率下的抖动纹波，但会引入少量多帧均值平滑滞后。
-- **大白话说明**: 只有你用超高 DPI 光标自己发颤时才需要开；平时用 400/800/1600/3200 DPI 的玩家务必关掉，关了才是最纯粹无延迟的原始手感。
-- **English Guide**: **ON:** Smooths high-frequency jitter at very high DPIs (6400+), adding slight smoothing latency. **OFF (Recommended for 400–3200 DPI):** Zero smoothing, raw immediate sensor output.
-
 ### 2.9 传感器角度校准 / Sensor Rotation (Angle Tuning)
 
 - **开了有什么用（ON）**: 设置旋转角度（如 -10° 到 +10°）：补偿每个人握鼠标时手腕自然偏斜的角度，让水平扫鼠轨迹真正贴合屏幕水平线。
@@ -103,13 +95,13 @@
 ### 中文使用步骤
 1. 从本仓库 GitHub Releases 下载最新可执行文件，先核对 SHA-256 校验值。
 2. 退出雷云（Razer Synapse）及相关后台服务，避免双驱动争抢 HID 句柄。
-3. 双击运行轻量驱动；基础参数（DPI、回报率、LOD、角度校准等）在原厂固件上直接可用；底层 SPI 寄存器 / 帧同步 / 板载持久化需先刷入配套解放固件。
+3. 双击运行轻量驱动；基础参数（DPI、回报率、LOD、角度校准等）在原厂固件上直接可用；底层实时 SPI 寄存器项需先刷入配套 v1.15.09 livehook 固件（如需硬件帧同步请使用统一版 RazerConfig）。
 4. 调完参数后可直接关闭窗口，驱动零后台常驻；如需离线自检，可在终端执行 `--selftest --zh` 或 `--selftest --en`。
 
 ### English Quick Start
 1. Download the latest executable from GitHub Releases and verify its SHA-256 checksum.
 2. Exit Razer Synapse and background helper services to prevent HID handle contention.
-3. Launch the standalone executable. Standard settings (DPI, polling rate, LOD, rotation) work on stock firmware; low-level SPI tuning, Frame Sync, and Flash persistence require the paired unlocked firmware.
+3. Launch the standalone executable. Standard settings (DPI, polling rate, LOD, rotation) work on stock firmware; volatile live SPI tuning requires the paired v1.15.09 livehook firmware (use RazerConfig for hardware Frame Sync).
 4. Close the window after applying settings—zero background processes remain. Run `--selftest --en` in a terminal for offline verification.
 
 > **验证说明 / Verification Notice**: 所有构建、反汇编/模拟测试及校验均在离线环境完成；未标注实机验证的版本默认 `physical_confirmation: false`，刷机前请务必保留对应官方回滚包。 / All builds, emulation tests, and checksum audits are performed offline; unless explicitly stated otherwise, `physical_confirmation: false`—always keep the stock rollback package on hand.

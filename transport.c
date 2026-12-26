@@ -251,7 +251,17 @@ static int exchangeStatus(HANDLE h, int txid, int cls, int cmd, const BYTE *args
             }
             if (matched && r[1] == 2) {
                 int rlen = r[6];
-                int need = (cls == 0x0b && cmd == 0x86) ? (t[9] == 0x1f ? 17 : 4) : ((cmd & 0x80) && len > 0 ? 1 : 0);
+                int need = 0;
+                if (cls == 0x0b && cmd == 0x86) need = (t[9] == 0x1f ? 17 : 4);
+                else if (cls == 0x00 && (cmd == 0x81 || cmd == 0x87)) need = 4;
+                else if (cls == 0x00 && cmd == 0x93) need = 8;
+                else if (cls == 0x02 && cmd == 0x8c) need = 9;
+                else if (cls == 0x07 && (cmd == 0x80 || cmd == 0x83 || cmd == 0x84)) need = 2;
+                else if (cls == 0x0b && cmd == 0x85) need = 5;
+                else if (cls == 0x0b && cmd == 0x8b) need = 4;
+                else if (cls == 0x0b && cmd == 0x92) need = 3;
+                else if (cls == 0x0b && (cmd == 0x90 || cmd == 0x91 || cmd == 0x94)) need = 2;
+                else if ((cmd & 0x80) && len > 0) need = 1;
                 if (rlen < need || rlen > ARG_BYTES) {
                     if (replyStatus) *replyStatus = -1;
                     return 0;
