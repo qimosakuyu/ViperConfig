@@ -473,7 +473,10 @@ static void render(void) {
             formatArray(detail, tr(L"  •  %d%% (Charging)", L"  •  %d%%（充电中）"), state.battery);
         else
             formatArray(detail, L"  •  %d%%", state.battery);
-        lstrcatW(s, detail);
+        {
+            int cur = lstrlenW(s), cap = (int)(sizeof(s) / sizeof(s[0]));
+            if (cur < cap - 1) lstrcpynW(s + cur, detail, cap - cur);
+        }
     }
     if (state.pid == 0xc1 && (state.rxOK || state.rxSlots >= 0 || state.rxConn >= 0)) {
         wchar_t detail[128], rxv[24], slotTxt[48];
@@ -497,8 +500,10 @@ static void render(void) {
             formatArray(detail, tr(L"%lsRx %ls (%ls)", L"%ls接收器 %ls (%ls)"), online ? L"  •  " : L"", rxv, slotTxt);
         else
             formatArray(detail, tr(L"%lsRx %ls", L"%ls接收器 %ls"), online ? L"  •  " : L"", rxv);
-        if (online) lstrcatW(s, detail);
-        else lstrcpynW(s, detail, 128);
+        if (online) {
+            int cur = lstrlenW(s), cap = (int)(sizeof(s) / sizeof(s[0]));
+            if (cur < cap - 1) lstrcpynW(s + cur, detail, cap - cur);
+        } else lstrcpynW(s, detail, (int)(sizeof(s) / sizeof(s[0])));
     }
     SetWindowTextW(ui(104), s);
     SendMessageW(ui(200), CB_RESETCONTENT, 0, 0);
