@@ -1,4 +1,4 @@
-﻿/* OP1-style native controls. Included by main.c; all controls notify its HWND. */
+/* OP1-style native controls. Included by main.c; all controls notify its HWND. */
 #include <windows.h>
 #include <wchar.h>
 

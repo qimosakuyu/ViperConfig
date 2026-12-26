@@ -1,4 +1,4 @@
-﻿/* Portable text profile. Only settings with a verified representation are saved. */
+/* Portable text profile. Only settings with a verified representation are saved. */
 static void reconcileSavedDraftAfterImport(void);
 typedef struct {
     DWORD size; HWND owner; HINSTANCE instance; LPCWSTR filter; LPWSTR custom;

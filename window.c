@@ -1,4 +1,4 @@
-﻿#include "profile.c"
+#include "profile.c"
 
 typedef struct {
     int active;

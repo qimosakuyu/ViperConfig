@@ -1,4 +1,4 @@
-﻿#include "app.h"
+#include "app.h"
 #include "settings.h"
 #include "layout.c"
 #include <stdarg.h>
