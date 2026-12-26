@@ -294,7 +294,7 @@ static int exchangeStatus(HANDLE h, int txid, int cls, int cmd, const BYTE *args
             }
             if (matched && r[1] != 0 && r[1] != 1) break;
             if (matched && r[1] == 1 && cls == 0x0b && cmd == 0x86) break;
-            Sleep(15);
+            if (poll + 1 < 5) Sleep(15);
         }
         /* For writes, ONLY retry when this exact attempt returned explicit BUSY
            (proving the write did not execute). Any timeout/unknown stops immediately. */

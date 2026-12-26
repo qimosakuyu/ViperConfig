@@ -514,7 +514,7 @@ static void handleControl(int id, int event) {
         begin(APPLY_CONFIG); return;
     }
     if (id == 103 && event == BN_CLICKED) {
-        int i, pos[13], target = mapTarget, donor = mapDonor, layer = choice(510), active = pendingActive;
+        int i, pos[13], savedTarget = mapTarget, donor = mapDonor, layer = choice(510), active = pendingActive;
         wchar_t edits[13][32];
         int editIDs[] = {207, 208, 209, 420, 421, 422, 423, 424, 430, 431, 432, 433, 434};
         int keepLift = 0, keepLand = 0, hasKeepPair = (lodComboValue(210, &keepLift) && lodComboValue(211, &keepLand));
@@ -545,7 +545,7 @@ static void handleControl(int id, int event) {
         pendingActive = active; setStageCount(count);
         EnableWindow(ui(210), online && choice(201) == 3);
         EnableWindow(ui(211), online && choice(201) == 3);
-        choose(510, layer); maps(); SendMessageW(ui(511), LB_SETCURSEL, target, 0); choose(513, donor);
+        choose(510, layer); maps(); SendMessageW(ui(511), LB_SETCURSEL, savedTarget, 0); choose(513, donor);
         rendering = 0; syncCurveControlsForMode(); inputsChanged();
         status(offline ? tr(L"Offline preview", L"离线预览") : connectionStatus(job.wirelessNoReply));
         return;
@@ -1166,12 +1166,13 @@ out:
 int WINAPI WinMain(HINSTANCE instance, HINSTANCE prev, LPSTR commandLine, int show) {
     WNDCLASSW wc = {0}; MSG msg; RECT rect; HWND w;
     int selftest = strstr(commandLine, "--selftest") != NULL;
-    HMODULE cc = LoadLibraryExW(L"comctl32.dll", NULL, 0x00000800); void (WINAPI *init)(void);
-    BOOL (WINAPI *aware)(void) = (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetProcessDPIAware");
+    HMODULE cc = LoadLibraryExW(L"comctl32.dll", NULL, 0x00000800); void (WINAPI *init)(void) = NULL;
+    BOOL (WINAPI *aware)(void) = NULL;
     (void)prev;
+    loadProc(&aware, sizeof aware, GetModuleHandleW(L"user32.dll"), "SetProcessDPIAware");
     if (aware) aware();
     if (!cc) return 2;
-    init = (void *)GetProcAddress(cc, "InitCommonControls");
+    loadProc(&init, sizeof init, cc, "InitCommonControls");
     if (!init) return 2;
     init();
     offline = selftest || strstr(commandLine, "--preview") != NULL;

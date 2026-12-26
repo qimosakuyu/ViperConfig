@@ -18,9 +18,9 @@ static int profilePath(int save, wchar_t *path) {
     FileDialog d = {0};
     HMODULE lib = LoadLibraryExW(L"comdlg32.dll", NULL, 0x00000800);
     int ok = 0;
-    BOOL (WINAPI *pick)(FileDialog *);
+    BOOL (WINAPI *pick)(FileDialog *) = NULL;
     if (!lib) return 0;
-    pick = (void *)GetProcAddress(lib, save ? "GetSaveFileNameW" : "GetOpenFileNameW");
+    loadProc(&pick, sizeof pick, lib, save ? "GetSaveFileNameW" : "GetOpenFileNameW");
     d.size = sizeof d; d.owner = root; d.file = path; d.maxFile = MAX_PATH;
     d.filter = L"Viper profile (*.v3p)\0*.v3p\0\0"; d.ext = L"v3p";
     d.flags = 0x80000 | 0x800 | 8 | (save ? 2 : 0x1000);

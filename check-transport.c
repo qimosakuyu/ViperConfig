@@ -86,9 +86,12 @@ int main(void) {
     api.get = simulatedGet;
 
     /* P0-01: MOUSE_TX and RECEIVER_TX must be distinct */
-    if (MOUSE_TX == RECEIVER_TX || MOUSE_TX != 0x1f || RECEIVER_TX != 0xff) {
-        puts("FAIL: TXID constants collided");
-        return 10;
+    {
+        int mouseTx = MOUSE_TX, rxTx = RECEIVER_TX;
+        if (mouseTx == rxTx || mouseTx != 0x1f || rxTx != 0xff) {
+            puts("FAIL: TXID constants collided");
+            return 10;
+        }
     }
     /* P0-01: Wired 00C0 mouseVersion() must actually send and succeed; receiverVersion() must fail */
     activePid = 0xc0; packets = 0; reply = 11;

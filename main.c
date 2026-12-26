@@ -17,6 +17,12 @@ static void formatWide(wchar_t *out, size_t count, const wchar_t *fmt, ...) {
 }
 #define formatArray(buf, ...) formatWide((buf), sizeof(buf)/sizeof((buf)[0]), __VA_ARGS__)
 
+static void loadProc(void *dst, size_t size, HMODULE mod, const char *name) {
+    FARPROC proc = mod ? GetProcAddress(mod, name) : NULL;
+    if (size == sizeof(proc)) memcpy(dst, &proc, sizeof(proc));
+    else memset(dst, 0, size);
+}
+
 static int keyToId(int k) {
     if (k == 14) return 216;
     if (k == 15) return 220;

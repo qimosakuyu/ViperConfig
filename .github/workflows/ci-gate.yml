@@ -1,0 +1,117 @@
+name: CI Gate
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline-ci-gate:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Hygiene gate (0 UTF-8 BOM, 0 tracked binaries)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          @'
+          import pathlib, subprocess, sys
+
+          exts = {'.c', '.h', '.ps1', '.py', '.md', '.json', '.yml'}
+          bom_files = []
+          for p in pathlib.Path('.').rglob('*'):
+              if '.git' in p.parts or not p.is_file():
+                  continue
+              if p.suffix.lower() in exts:
+                  if p.read_bytes().startswith(b'\xef\xbb\xbf'):
+                      bom_files.append(str(p))
+
+          tracked = subprocess.check_output(['git', 'ls-files'], text=True).splitlines()
+          bad_bins = [f for f in tracked if f.lower().endswith(('.exe', '.dll'))]
+
+          if bom_files:
+              print('UTF-8 BOM detected:', bom_files)
+          if bad_bins:
+              print('Unauthorized tracked binaries:', bad_bins)
+          if bom_files or bad_bins:
+              sys.exit(1)
+          print('PASS hygiene gate: 0 UTF-8 BOM, 0 tracked .exe/.dll')
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: MinGW GCC build, unit tests, selftest & PE security check
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\build.ps1 -Compiler gcc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          @'
+          import pathlib, struct, sys
+
+          data = pathlib.Path(sys.argv[1]).read_bytes()
+          assert data[:2] == b'MZ', 'Missing MZ header'
+          pe = struct.unpack_from('<I', data, 0x3C)[0]
+          assert data[pe:pe+4] == b'PE\x00\x00', 'Invalid PE signature'
+          machine = struct.unpack_from('<H', data, pe + 4)[0]
+          magic = struct.unpack_from('<H', data, pe + 24)[0]
+          dll_chars = struct.unpack_from('<H', data, pe + 24 + 70)[0]
+          print(f'GCC PE: Machine=0x{machine:04X} Magic=0x{magic:04X} DllCharacteristics=0x{dll_chars:04X}')
+          assert machine == 0x8664, f'Expected AMD64, got 0x{machine:04X}'
+          assert magic == 0x020B, f'Expected PE32+, got 0x{magic:04X}'
+          assert (dll_chars & 0x0160) == 0x0160, f'Missing ASLR/DEP/HighEntropyVA: 0x{dll_chars:04X}'
+          '@ | python - ViperConfig.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item -LiteralPath 'ViperConfig.exe' -Force
+
+      - name: MSVC x64 (/O2 /W4 /WX) app, unit tests & PE security check
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsPath) { throw 'Visual Studio C++ x64 build tools not found.' }
+          $vcvars = Join-Path $vsPath 'VC\Auxiliary\Build\vcvars64.bat'
+          $outDir = Join-Path $env:RUNNER_TEMP 'msvc-ci-gate'
+          New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+
+          $targets = @(
+            @{ Name = 'ViperConfig'; Srcs = 'main.c settings.c transport.c'; Libs = 'user32.lib gdi32.lib kernel32.lib /link /SUBSYSTEM:WINDOWS /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA'; Run = $false },
+            @{ Name = 'check-settings'; Srcs = 'check-settings.c settings.c'; Libs = ''; Run = $true },
+            @{ Name = 'check-transport'; Srcs = 'check-transport.c'; Libs = 'user32.lib'; Run = $true }
+          )
+
+          foreach ($t in $targets) {
+            $objDir = Join-Path $outDir "$($t.Name)_obj"
+            New-Item -ItemType Directory -Path $objDir -Force | Out-Null
+            $exe = Join-Path $outDir "$($t.Name).exe"
+            $cmd = "call `"$vcvars`" >nul && cl /nologo /O2 /W4 /WX /utf-8 /D_CRT_SECURE_NO_WARNINGS /Fo`"$objDir\\`" /Fe:`"$exe`" $($t.Srcs) $($t.Libs)"
+            cmd /c $cmd
+            if ($LASTEXITCODE -ne 0) { throw "MSVC /W4 /WX build failed for $($t.Name)" }
+            if ($t.Run) {
+              & $exe
+              if ($LASTEXITCODE -ne 0) { throw "MSVC unit test failed for $($t.Name)" }
+            }
+          }
+
+          $msvcApp = Join-Path $outDir 'ViperConfig.exe'
+          @'
+          import pathlib, struct, sys
+
+          data = pathlib.Path(sys.argv[1]).read_bytes()
+          assert data[:2] == b'MZ', 'Missing MZ header'
+          pe = struct.unpack_from('<I', data, 0x3C)[0]
+          assert data[pe:pe+4] == b'PE\x00\x00', 'Invalid PE signature'
+          machine = struct.unpack_from('<H', data, pe + 4)[0]
+          magic = struct.unpack_from('<H', data, pe + 24)[0]
+          dll_chars = struct.unpack_from('<H', data, pe + 24 + 70)[0]
+          print(f'MSVC PE: Machine=0x{machine:04X} Magic=0x{magic:04X} DllCharacteristics=0x{dll_chars:04X}')
+          assert machine == 0x8664, f'Expected AMD64, got 0x{machine:04X}'
+          assert magic == 0x020B, f'Expected PE32+, got 0x{magic:04X}'
+          assert (dll_chars & 0x0160) == 0x0160, f'Missing ASLR/DEP/HighEntropyVA: 0x{dll_chars:04X}'
+          '@ | python - $msvcApp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

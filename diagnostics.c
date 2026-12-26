@@ -11,8 +11,8 @@ static int containerId(LPCWSTR path,GUID *value){
  BOOL(WINAPI *destroy)(HANDLE);
  if(!lib)lib=LoadLibraryExW(L"setupapi.dll",NULL,0x00000800);
  if(!lib)return 0;
- create=(void*)GetProcAddress(lib,"SetupDiCreateDeviceInfoList");open=(void*)GetProcAddress(lib,"SetupDiOpenDeviceInterfaceW");
- detail=(void*)GetProcAddress(lib,"SetupDiGetDeviceInterfaceDetailW");property=(void*)GetProcAddress(lib,"SetupDiGetDevicePropertyW");destroy=(void*)GetProcAddress(lib,"SetupDiDestroyDeviceInfoList");
+ loadProc(&create,sizeof create,lib,"SetupDiCreateDeviceInfoList");loadProc(&open,sizeof open,lib,"SetupDiOpenDeviceInterfaceW");
+ loadProc(&detail,sizeof detail,lib,"SetupDiGetDeviceInterfaceDetailW");loadProc(&property,sizeof property,lib,"SetupDiGetDevicePropertyW");loadProc(&destroy,sizeof destroy,lib,"SetupDiDestroyDeviceInfoList");
  if(!create||!open||!detail||!property||!destroy)return 0;
  set=create(NULL,NULL);if(set==INVALID_HANDLE_VALUE)return 0;
  iface.cb=sizeof iface;node.cb=sizeof node;
@@ -33,7 +33,7 @@ static void stopTiming(void){
 static int startTiming(HWND window,LPCWSTR path){
  RAWINPUTDEVICE d={1,2,0,window};HMODULE lib=GetModuleHandleW(L"user32.dll");GUID zero={0};
  stopTiming();used=head=ignoredCount=0;picked=NULL;
- regRaw=(void*)GetProcAddress(lib,"RegisterRawInputDevices");rawData=(void*)GetProcAddress(lib,"GetRawInputData");rawName=(void*)GetProcAddress(lib,"GetRawInputDeviceInfoW");
+ loadProc(&regRaw,sizeof regRaw,lib,"RegisterRawInputDevices");loadProc(&rawData,sizeof rawData,lib,"GetRawInputData");loadProc(&rawName,sizeof rawName,lib,"GetRawInputDeviceInfoW");
  if(!regRaw||!rawData||!rawName||!containerId(path,&target)||!memcmp(&target,&zero,sizeof zero))return 0;
  return timing=regRaw(&d,1,sizeof d)!=0;
 }

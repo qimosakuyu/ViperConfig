@@ -401,6 +401,7 @@ static int setLod(int key, int v)
     Byte a[4] = {0, 4, 1, 0}, out[80], pairOut[80];
     int lift = v >> 8, land = v & 255, actual, curMode, curSym;
     int beforeMode, beforeSym, hasBeforePair = 0, beforeLift = 0, beforeLand = 0;
+    lodRollbackFailed = 0;
     if (key == 1 && (v < 0 || v > 2)) return 0;
     if (key == 10 && (lift < 2 || lift > 26 || land < 1 || land >= lift)) return 0;
     if (!lodMode(out)) return 0;
@@ -412,7 +413,7 @@ static int setLod(int key, int v)
     if (key == 1 && curMode == 1 && curSym == v) return 1;
     if (key == 10 && curMode == 4 && hasBeforePair &&
         beforeLift == lift - 1 && beforeLand == land - 1) return 1;
-    if (!command(11, 3, a, 3, out) && curMode != 4) return 0;
+    if (!command(11, 3, a, 3, out)) return 0;
     a[2] = (Byte)(key == 1 ? 1 : 4); a[3] = (Byte)(key == 1 ? v : 0);
     if (!command(11, 11, a, 4, out)) {
         if (!(curMode == a[2] && (key == 10 || curSym == a[3]))) {
@@ -513,7 +514,13 @@ int readSetting(int key, int *v)
     if (key == 6 || key == 7 || key == 11) return sensorNative(key, 0, v);
     if (key != 8 && key != 9) return 0;
     if (!command(7, key == 8 ? 0x83 : 0x81, a, key == 8 ? 2 : 1, out)) return 0;
-    *v = key == 8 ? be16(out) : (out[0] * 100 + 127) / 255;
+    if (key == 8) {
+        *v = be16(out);
+    } else {
+        int pctVal = (out[0] * 100 + 127) / 255;
+        if (pctVal < 5 || pctVal > 100) return 0;
+        *v = pctVal;
+    }
     return 1;
 }
 
@@ -672,6 +679,7 @@ int writeCustomCurve(const float pts[CURVE_POINTS])
     Byte a[69], out[80];
     float orig[CURVE_POINTS], verify[CURVE_POINTS];
     int start, chunk, i, prevMode = -1, hasOrig = 0, wroteAny = 0, ok = 0;
+    curveRestoreFailed = 0;
     if (!pts) return 0;
     for (i = 0; i < CURVE_POINTS; i++) {
         if (!validCurveFloat(pts[i])) return 0;

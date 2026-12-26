@@ -9,6 +9,11 @@ function Assert-PeAmd64([string]$Path) {
         throw "Not a valid PE file: $Path"
     }
     $peOff = [BitConverter]::ToInt32($bytes, 0x3C)
+    if ($peOff -lt 0 -or ($peOff + 6) -gt $bytes.Length -or
+        $bytes[$peOff] -ne 0x50 -or $bytes[$peOff + 1] -ne 0x45 -or
+        $bytes[$peOff + 2] -ne 0x00 -or $bytes[$peOff + 3] -ne 0x00) {
+        throw "Invalid PE header signature/offset: $Path"
+    }
     $machine = [BitConverter]::ToUInt16($bytes, $peOff + 4)
     if ($machine -ne 0x8664) {
         throw "Expected AMD64 PE (0x8664), got 0x$($machine.ToString('X4')): $Path"
@@ -103,9 +108,9 @@ if ($name -eq 'tcc') {
     $gui = @('-Os', '-s', '-Wl,--subsystem,windows')
 } elseif ($name -match '(^|-)gcc(-[0-9.]+)?$') {
     $warn = @('-Wall', '-Wextra', '-Werror')
-    $gui = @('-mwindows', '-Os', '-s', '-Wl,--no-insert-timestamp')
+    $gui = @('-mwindows', '-Os', '-s', '-Wl,--no-insert-timestamp', '-Wl,--dynamicbase,--nxcompat,--high-entropy-va')
 } else {
-    throw "Unsupported compiler: $name. Use x64 tcc or MinGW gcc."
+    throw "Unsupported compiler: $name. Use x64 tcc, MinGW gcc, or zig."
 }
 
 Push-Location -LiteralPath $PSScriptRoot
@@ -140,6 +145,10 @@ try {
         Write-Output "PASS --selftest $language (offline)"
     }
     $exePath = Join-Path $PSScriptRoot 'ViperConfig.exe'
+    $running = Get-Process -Name 'ViperConfig' -ErrorAction SilentlyContinue
+    if ($running) {
+        throw "ViperConfig.exe is currently running (PID $($running.Id -join ', ')). Close it before replacing the executable."
+    }
     Move-Item -LiteralPath $candidate -Destination $exePath -Force
     $sha = [Security.Cryptography.SHA256]::Create()
     try {
@@ -150,7 +159,7 @@ try {
     Write-Output "BUILT AMD64 ViperConfig.exe SHA256=$h ($((Get-Item -LiteralPath $exePath).Length) B)"
 } finally {
     foreach ($file in $testExe, $candidate) {
-        if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
+        if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
     }
     Pop-Location
 }
