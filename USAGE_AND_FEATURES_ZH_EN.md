@@ -86,7 +86,7 @@
 
 - **开了有什么用（ON）**: 设置较短休眠时间与合理低电量阈值：离开电脑时自动省电，电量告急时提醒充电。
 - **关了有什么用（OFF）**: 拉长休眠时间或关闭低电降频：避免打游戏暂停间隙突然休眠或低电量时性能被偷偷砍半。
-- **专业术语说明**: 配置无线鼠标 MCU 进入深度休眠的空闲超时（分钟）以及触发低电量节电模式的电池百分比阈值。
+- **专业术语说明**: 配置无线鼠标 MCU 进入深度休眠的空闲超时（秒，0–65535 s）以及触发低电量节电模式的电池百分比阈值。
 - **大白话说明**: 管鼠标闲着多久开始睡觉、剩多少电开始省电。打排位怕切出去回个消息鼠标睡着，就把休眠时间拉长点。
 - **English Guide**: **Configured:** Balances wireless battery endurance with idle timeout and low-battery alerts. **Extended / High Threshold:** Prevents unintended sleep or power-saving throttling mid-match.
 

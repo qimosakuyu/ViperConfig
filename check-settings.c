@@ -267,6 +267,8 @@ int main(void) {
     CHECK(writeSetting(14, 3) && rxLed == 3 && readSetting(14, &v) && v == 3);
     CHECK(!writeSetting(14, 4));
     CHECK(readCharging(&v) && v == 1);
+    CHECK(!readCharging(NULL));
+    badCmd = 0x84; CHECK(!readCharging(&v)); badCmd = -1;
     CHECK(readReceiverConn(&v) && v == 1);
     CHECK(readReceiverSlots(&v) && v == 3);
     {

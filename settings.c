@@ -299,7 +299,7 @@ static int polling(int write, int value, int *result)
             args[0] = 1;
             if (!command(0, 0x40, args, 2, out)) {
                 args[0] = 0; args[1] = prevCode;
-                command(0, 0x40, args, 2, out);
+                if (!command(0, 0x40, args, 2, out)) presetRollbackFailed = 1;
                 return 0;
             }
         } else {
@@ -313,9 +313,9 @@ static int polling(int write, int value, int *result)
             (write && (*result != value || !readWirelessRate(1, &stored) || stored != value))) {
             if (write) {
                 args[0] = 0; args[1] = prevCode;
-                command(0, 0x40, args, 2, out);
+                if (!command(0, 0x40, args, 2, out)) presetRollbackFailed = 1;
                 args[0] = 1; args[1] = prevCode;
-                command(0, 0x40, args, 2, out);
+                if (!command(0, 0x40, args, 2, out)) presetRollbackFailed = 1;
             }
             return 0;
         }
@@ -579,7 +579,13 @@ int writeCurveThreshold(int mode, int v)
     if (!curveThresholdSelector(0, mode, &cur) || !curveThresholdSelector(1, mode, &stored)) return 0;
     if (cur == v && stored == v) return 1;
     a[0] = 1; a[1] = (Byte)mode; a[2] = (Byte)v;
-    if (!command(11, 0x12, a, 3, out)) return 0;
+    if (!command(11, 0x12, a, 3, out)) {
+        if (!curveThresholdSelector(1, mode, &checkStored) || checkStored != stored) {
+            a[0] = 1; a[1] = (Byte)mode; a[2] = (Byte)stored;
+            if (!command(11, 0x12, a, 3, out)) presetRollbackFailed = 1;
+        }
+        return 0;
+    }
     a[0] = 0; a[1] = (Byte)mode; a[2] = (Byte)v;
     if (!command(11, 0x12, a, 3, out) ||
         !curveThresholdSelector(1, mode, &checkStored) || checkStored != v ||
@@ -664,7 +670,7 @@ int writeCustomCurve(const float pts[CURVE_POINTS])
     }
     if (!sensorNative(11, 0, &prevMode) || prevMode < 0 || prevMode > 3) return 0;
     hasOrig = readCustomCurve(orig);
-    if (prevMode == 3 && !hasOrig) return 0;
+    if (!hasOrig) return 0;
     a[0] = 0; a[1] = 3;
     if (!command(11, 0x11, a, 2, out)) {
         if (!restoreCurveMode(prevMode)) curveRestoreFailed = 1;
