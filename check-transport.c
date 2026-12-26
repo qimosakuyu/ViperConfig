@@ -4,7 +4,7 @@
 #include <stdio.h>
 
 static BYTE sent[REPORT_BYTES];
-static int reply, packets;
+static int reply, packets, failGetOnPkt = 0;
 
 static BOOLEAN WINAPI simulatedSet(HANDLE h, void *data, ULONG size) {
     if (h != (HANDLE)(ULONG_PTR)1 || size != sizeof sent) return FALSE;
@@ -21,6 +21,7 @@ static BOOLEAN WINAPI simulatedSet(HANDLE h, void *data, ULONG size) {
 static BOOLEAN WINAPI simulatedGet(HANDLE h, void *data, ULONG size) {
     BYTE *r = (BYTE *)data;
     if (h != (HANDLE)(ULONG_PTR)1 || size != sizeof sent) return FALSE;
+    if (failGetOnPkt && packets == failGetOnPkt) return FALSE;
     memcpy(r, sent, size);
     if (reply == 8) {
         /* v1.15.09 persistent BUSY: status=3, out[0]=0xBB */
@@ -53,6 +54,17 @@ static BOOLEAN WINAPI simulatedGet(HANDLE h, void *data, ULONG size) {
         else { r[1] = 2; r[6] = 4; r[9] = 0xaa; r[12] = 0xfc; }
     } else if (reply == 17) {
         r[1] = 2; r[6] = ARG_BYTES + 1; r[9] = 0xaa;
+    } else if (reply == 18) {
+        /* Valid 2-byte 00:81 reply (when 00:87 fails) */
+        if (sent[8] == 0x87) { r[1] = 5; }
+        else { r[1] = 2; r[6] = 2; r[9] = 1; r[10] = 15; }
+    } else if (reply == 19) {
+        /* Truncated replies: 0B:94(2B), 02:8C(9B), 0B:93(1B) */
+        r[1] = 2;
+        r[6] = (sent[7] == 0x0b && sent[8] == 0x94) ? 2 : (sent[7] == 0x02 && sent[8] == 0x8c) ? 9 : 1;
+    } else if (reply == 20) {
+        /* Attempt 1 TIMEOUT(4), attempt 2 GetFeature I/O fail -> status must be -1 */
+        r[1] = 4;
     } else {
         r[1] = reply == 4 ? 4 : reply == 5 ? 5 : 2;
         if (reply == 0) { r[9] = 0xaa; r[12] = 0xfc; }
@@ -134,5 +146,23 @@ int main(void) {
     packets = 0; reply = 7;
     if (!mouseResponds(active) || packets != 4) return 4;
     puts("PASS 2 mock handshake checks: dual timeout and 00:87 fallback.");
+    /* L3-seal regressions: 00:81 2B accept, 0B:94/02:8C/0B:93 short-reply reject, retry I/O status reset */
+    {
+        BYTE a94[3] = {0}, a8c[80] = {0}, a93[69] = {0};
+        int st = 99;
+        activePid = 0xc1;
+        packets = 0; reply = 18;
+        if (!mouseVersion(out) || out[0] != 1 || out[1] != 15) return 20;
+        packets = 0; reply = 19;
+        if (exchangeStatus(active, MOUSE_TX, 11, 0x94, a94, 3, out, &st) || st != -1) return 21;
+        packets = 0; reply = 19;
+        if (exchangeStatus(active, MOUSE_TX, 2, 0x8c, a8c, 80, out, &st) || st != -1) return 22;
+        packets = 0; reply = 19;
+        if (exchangeStatus(active, MOUSE_TX, 11, 0x93, a93, 69, out, &st) || st != -1) return 23;
+        packets = 0; reply = 20; failGetOnPkt = 2; st = 99;
+        if (exchangeStatus(active, MOUSE_TX, 11, 0x94, a94, 3, out, &st) || st != -1) return 24;
+        failGetOnPkt = 0;
+    }
+    puts("PASS 5 L3-seal regressions: 00:81 2B, 0B:94/02:8C/0B:93 reply guards & retry status reset.");
     return 0;
 }

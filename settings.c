@@ -283,8 +283,8 @@ int readWirelessRateStored(int *rate)
 
 static int polling(int write, int value, int *result)
 {
-    Byte args[2] = {0}, out[80], prevCode = 0;
-    int wireless = connectedPid() == 0xc1, i, j, code, stored, prevRate = 0;
+    Byte args[2] = {0}, out[80], prevCode = 0, prevStoredCode = 0;
+    int wireless = connectedPid() == 0xc1, i, j, code, stored, prevRate = 0, prevStored = 0, hasPrevStored = 0;
     if (!wireless && connectedPid() != 0xc0) return 0;
     if (write) {
         if (wireless) {
@@ -294,6 +294,10 @@ static int polling(int write, int value, int *result)
             for (j = 0; j < 7 && wirelessRates[j] != prevRate; ++j) {}
             if (j == 7) return 0;
             prevCode = (Byte)(1 << j);
+            if (readWirelessRate(1, &prevStored)) {
+                for (j = 0; j < 7 && wirelessRates[j] != prevStored; ++j) {}
+                if (j < 7) { prevStoredCode = (Byte)(1 << j); hasPrevStored = 1; }
+            }
             args[0] = 0; args[1] = (Byte)(1 << i);
             if (!command(0, 0x40, args, 2, out)) return 0;
             args[0] = 1;
@@ -314,8 +318,12 @@ static int polling(int write, int value, int *result)
             if (write) {
                 args[0] = 0; args[1] = prevCode;
                 if (!command(0, 0x40, args, 2, out)) presetRollbackFailed = 1;
-                args[0] = 1; args[1] = prevCode;
-                if (!command(0, 0x40, args, 2, out)) presetRollbackFailed = 1;
+                if (hasPrevStored) {
+                    args[0] = 1; args[1] = prevStoredCode;
+                    if (!command(0, 0x40, args, 2, out)) presetRollbackFailed = 1;
+                } else {
+                    presetRollbackFailed = 1;
+                }
             }
             return 0;
         }

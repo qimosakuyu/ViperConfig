@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-enum { DONE = WM_APP + 1, TABGET = 0x130B, TBSETPOS = WM_USER + 5, TBPOS = WM_USER, TIMER_WATCH = 11 };
+enum { DONE = WM_APP + 1, TABGET = 0x130B, TBSETPOS = WM_USER + 5, TBPOS = WM_USER, TIMER_WATCH = 12 };
 enum Action { SCAN, OPEN_DEVICE, APPLY_CONFIG, MAPPING };
 
 static void formatWide(wchar_t *out, size_t count, const wchar_t *fmt, ...) {
@@ -508,7 +508,7 @@ static void render(void) {
     SetWindowTextW(ui(104), s);
     SendMessageW(ui(200), CB_RESETCONTENT, 0, 0);
     for (i = 0; i < n; i++) {
-        if (state.pid != 0xc1 && rateAll[i] == 250) continue;
+        /* Wired 0x00C0 supports 250 Hz per settings.c */
         formatArray(s, L"%d Hz", rateAll[i]);
         item(200, s);
         j = (int)SendMessageW(ui(200), CB_GETCOUNT, 0, 0) - 1;
