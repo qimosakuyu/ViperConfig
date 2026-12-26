@@ -64,9 +64,9 @@ An offline, single-file native Win32 x64 configuration utility for the Razer Vip
 - Full Chinese/English feature breakdown (ON vs OFF, technical + plain language) and step-by-step usage guide: [USAGE_AND_FEATURES_ZH_EN.md](./USAGE_AND_FEATURES_ZH_EN.md)
 
 <!-- LEGAL-NOTICE:START -->
-## 免责声明与合规边界 / Disclaimer & Boundaries
-- **非官方与商标 / Non-Affiliation**：独立社区开源工具，与 Razer Inc. 及 PixArt 无任何隶属或背书关系，商标归原权利人所有；发布包仅含主机端工具与源码，不含厂商固件或升级器；依据本仓 [LICENSE](LICENSE)（非商用许可）按原样（AS-IS）提供，修改板载配置请自担风险。
-- **纯用户态与反作弊边界 / User-Mode HID Only**：仅通过标准用户态 HID/WinUSB 读写设备参数，零内核驱动、零游戏进程注入/内存读写、零宏或自动化；建议写入板载后完全退出程序再启动竞技游戏，反作弊与赛事合规由用户自负。
-- **免费防骗 / Free & Anti-Scam**：完整源码与官方发布包均在 GitHub 免费获取，严禁商用与二手平台付费倒卖；第三方渠道文件不保证未被篡改，作者不提供付费售后。
+## 安全红线与免责声明 / Safety Redline & Disclaimer
+- **使用前自检 / Pre-Use Check**：修改底层寄存器前请先导出配置备份；知晓非官方工具可能影响保修，风险自担。
+- **非官方与零原厂二进制 / Non-Affiliation & No Binaries**：独立社区研究项目，与 Razer Inc. 及 PixArt Imaging 无隶属关系，不含亦不分发任何受版权保护的原厂固件镜像；依据本仓 [LICENSE](LICENSE)（非商用许可）按原样（AS-IS）提供，反作弊与赛事合规由用户自负。
+- **免费防骗 / Free & Anti-Scam**：完整源码与脚本均在 GitHub 免费获取，严禁商用与二手平台付费倒卖；作者不提供付费售后，请警惕二次打包篡改。
 - **权利人通道与完整条款 / Contact & Full Terms**：权利人如有异议请通过 [GitHub Issues](https://github.com/qimosakuyu/ViperConfig/issues) 联系核实处理；完整条款见 [DISCLAIMER.md](https://github.com/qimosakuyu/qimosakuyu/blob/main/DISCLAIMER.md)。
 <!-- LEGAL-NOTICE:END -->

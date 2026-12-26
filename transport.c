@@ -243,7 +243,7 @@ static int exchangeStatus(HANDLE h, int txid, int cls, int cmd, const BYTE *args
             matched = matches(r, t);
             if (matched && replyStatus) *replyStatus = r[1];
             if (matched && cls == 0x0b && cmd == 0x86 &&
-                r[1] == 3 && r[6] >= 1 && r[6] <= ARG_BYTES && r[9] == 0xbb) {
+                r[1] == 3 && r[6] >= 4 && r[6] <= ARG_BYTES && r[9] == 0xbb) {
                 /* v1.15.09 explicit SPI BUSY: lock was not acquired, safe to retry this attempt. */
                 if (replyStatus) *replyStatus = 1;
                 busyReply = 1;
@@ -266,6 +266,10 @@ static int exchangeStatus(HANDLE h, int txid, int cls, int cmd, const BYTE *args
                     if (replyStatus) *replyStatus = -1;
                     return 0;
                 }
+                if (cls == 0x0b && cmd == 0x85 && rlen == 5 && r[11] == 4 && r[12] <= r[13]) {
+                    if (replyStatus) *replyStatus = -2;
+                    return 0;
+                }
                 if (cls == 0x0b && cmd == 0x86 &&
                     (r[9] != 0xaa || (t[9] != 0x1f && (r[10] != t[10] || r[11] != t[11])))) {
                     /* Stock dispatchers echo unchanged arguments as success. */
@@ -277,6 +281,10 @@ static int exchangeStatus(HANDLE h, int txid, int cls, int cmd, const BYTE *args
                     if (rlen > 0 && rlen <= ARG_BYTES) memcpy(out, r + 9, rlen);
                 }
                 return 1;
+            }
+            if (matched && r[1] == 1 && r[6] > ARG_BYTES) {
+                if (replyStatus) *replyStatus = -1;
+                return 0;
             }
             if (matched && r[1] != 0 && r[1] != 1) break;
             if (matched && r[1] == 1 && cls == 0x0b && cmd == 0x86) break;
