@@ -58,18 +58,14 @@ An offline, single-file native Win32 x64 configuration utility for the Razer Vip
 
 - **[ViperV3ProFirmwareTools](https://github.com/qimosakuyu/ViperV3ProFirmwareTools)**（独立仓库，不含任何厂商二进制）：仅用于可选生成 `v1.15.09 livehook` 固件或 `StockRollback v1.14.00_r2` 原厂回滚包。**原厂固件开箱即用，无需刷机**；如需解锁实时传感器寄存器扩展功能或回滚原厂固件，可前往该仓库了解。
 
-## 免责声明 / Disclaimer
-
-本项目为独立社区开源工具，与 Razer 及 PixArt 无任何隶属或背书关系。发布包仅含主机端工具与源码，不含厂商固件或升级器。修改板载配置请自担风险。
-
 ## 中英使用说明与功能详解 / Bilingual Usage & Feature Guide
 
 - 完整功能开/关对比、专业术语说明、大白话解读及中英使用步骤，请查看：[USAGE_AND_FEATURES_ZH_EN.md](./USAGE_AND_FEATURES_ZH_EN.md)
 - Full Chinese/English feature breakdown (ON vs OFF, technical + plain language) and step-by-step usage guide: [USAGE_AND_FEATURES_ZH_EN.md](./USAGE_AND_FEATURES_ZH_EN.md)
 
 <!-- LEGAL-NOTICE:START -->
-## 免责与合规边界 / Disclaimer & Boundaries
-- **非官方与商标 / Non-Affiliation**：独立社区项目，与 Razer Inc. 无关联或背书，商标归原权利人所有；依据本仓 [LICENSE](LICENSE)（非商用许可）按原样（AS-IS）提供，底层配置写入风险自担。
+## 免责声明与合规边界 / Disclaimer & Boundaries
+- **非官方与商标 / Non-Affiliation**：独立社区开源工具，与 Razer Inc. 及 PixArt 无任何隶属或背书关系，商标归原权利人所有；发布包仅含主机端工具与源码，不含厂商固件或升级器；依据本仓 [LICENSE](LICENSE)（非商用许可）按原样（AS-IS）提供，修改板载配置请自担风险。
 - **纯用户态与反作弊边界 / User-Mode HID Only**：仅通过标准用户态 HID/WinUSB 读写设备参数，零内核驱动、零游戏进程注入/内存读写、零宏或自动化；建议写入板载后完全退出程序再启动竞技游戏，反作弊与赛事合规由用户自负。
 - **免费防骗 / Free & Anti-Scam**：完整源码与官方发布包均在 GitHub 免费获取，严禁商用与二手平台付费倒卖；第三方渠道文件不保证未被篡改，作者不提供付费售后。
 - **权利人通道与完整条款 / Contact & Full Terms**：权利人如有异议请通过 [GitHub Issues](https://github.com/qimosakuyu/ViperConfig/issues) 联系核实处理；完整条款见 [DISCLAIMER.md](https://github.com/qimosakuyu/qimosakuyu/blob/main/DISCLAIMER.md)。
