@@ -1,0 +1,27 @@
+name: "功能与兼容反馈"
+description: "反馈 ViperConfig 新固件兼容情况或功能改进建议"
+title: "[Compat]: "
+labels:
+  - "enhancement"
+body:
+  - type: input
+    id: dual-firmware
+    attributes:
+      label: "鼠标端与接收器端固件版本（含 PID）"
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: "期望支持或兼容的现象说明"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: "风险与脱敏确认"
+      options:
+        - label: "我已对日志与截图完成脱敏，且知晓未真机验证的固件操作风险自担。"
+          required: true

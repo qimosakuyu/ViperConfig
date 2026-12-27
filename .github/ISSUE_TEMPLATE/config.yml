@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "README / 使用说明、兼容性与安全边界"
+    url: "https://github.com/qimosakuyu/ViperConfig#readme"
+    about: "非官方 Win32 HID 配置工具（非固件更新器），不提供未经真机验证的刷写或降级承诺。反馈请附连接模式/PID（0x00C0/0x00C1/0x00B3）及双端固件版本。"
+  - name: "Releases / 版本发布与 SHA-256 校验摘要"
+    url: "https://github.com/qimosakuyu/ViperConfig/releases"
+    about: "核对当前 Release 版本与 SHA-256 校验摘要后再反馈问题。"

@@ -1,0 +1,66 @@
+name: "Bug 报告"
+description: "反馈 ViperConfig 的参数读写异常、识别失败或接收器兼容问题"
+title: "[Bug]: "
+labels:
+  - "bug"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        本工具为非官方 Win32 HID 配置工具（非固件更新器），不提供未经真机验证的刷写或降级承诺。提交前请脱敏日志与截图。
+
+  - type: input
+    id: viperconfig-version
+    attributes:
+      label: "ViperConfig 版本"
+      description: "填写 Release 版本号或 Git Commit 短哈希。"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: connection-pid
+    attributes:
+      label: "连接模式与硬件 PID"
+      options:
+        - "Viper V3 Pro 无线 8K 接收器 (0x00C1)"
+        - "Viper V3 Pro USB 有线直连 (0x00C0)"
+        - "独立 HyperPolling 8K 接收器 (0x00B3)"
+        - "其他模式（请在下方说明）"
+    validations:
+      required: true
+
+  - type: input
+    id: dual-firmware
+    attributes:
+      label: "鼠标端与接收器端固件版本"
+      description: "请分别填写鼠标本体与接收器的当前固件版本。"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: synapse-status
+    attributes:
+      label: "Razer Synapse 运行状态"
+      options:
+        - "正在运行（含后台托盘）"
+        - "已安装但已完全退出"
+        - "未安装 Synapse"
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro-steps
+    attributes:
+      label: "复现步骤、预期行为与实际行为"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: "提交前确认"
+      options:
+        - label: "我已确认日志与截图中已移除设备序列号（S/N）与个人敏感路径。"
+          required: true
+        - label: "我已知晓本仓库不对未经真机验证的刷写或降级行为作承诺。"
+          required: true
