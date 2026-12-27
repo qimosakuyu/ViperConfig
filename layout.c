@@ -39,11 +39,18 @@ static int layoutDpi(void)
        inside the primary work area even on 1080p screens at 150% DPI. */
     if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) {
         int maxH = (wa.bottom - wa.top) - 48;
+        int maxW = (wa.right - wa.left) - 48;
         int wantH = MulDiv(437, 13 * dpi, 8 * 96);
+        int wantW = MulDiv(445, 6 * dpi, 4 * 96);
         if (maxH > 300 && wantH > maxH) {
             int fitted = MulDiv(maxH, 8 * 96, 437 * 13);
-            if (fitted < 80) fitted = 80;
+            if (fitted < 68) fitted = 68;
             if (fitted < dpi) dpi = fitted;
+        }
+        if (maxW > 300 && wantW > maxW) {
+            int fittedW = MulDiv(maxW, 4 * 96, 445 * 6);
+            if (fittedW < 68) fittedW = 68;
+            if (fittedW < dpi) dpi = fittedW;
         }
     }
     return dpi;
@@ -53,8 +60,10 @@ static int layoutDpi(void)
    units are 6 by 13 pixels (alphabet extent 323, text height 13). */
 static int layoutX(int x) { return MulDiv(x, 6 * layoutScale, 4 * 96); }
 static int layoutY(int y) { return MulDiv(y, 13 * layoutScale, 8 * 96); }
-int layoutWidth(void)  { return MulDiv(445, 6 * layoutDpi(), 4 * 96); }
-int layoutHeight(void) { return MulDiv(437, 13 * layoutDpi(), 8 * 96); }
+/* Reuse the scale captured by buildLayout so window size and control
+   coordinates always derive from the same DPI value. */
+int layoutWidth(void)  { return MulDiv(445, 6 * (layoutScale ? layoutScale : layoutDpi()), 4 * 96); }
+int layoutHeight(void) { return MulDiv(437, 13 * (layoutScale ? layoutScale : layoutDpi()), 8 * 96); }
 
 static LPCWSTR layoutText(LPCWSTR en, LPCWSTR zh)
 {
@@ -76,12 +85,16 @@ static HWND layoutControl(int page, int id, LPCWSTR cls, LPCWSTR text,
     HWND c = CreateWindowExW(exStyle, cls, text, WS_CHILD | style, layoutX(x),
         layoutY(y), layoutX(w), layoutY(h), layoutRoot, (HMENU)(INT_PTR)id,
         GetModuleHandleW(NULL), NULL);
-    if (c && layoutCount < (int)(sizeof(layoutItems) / sizeof(layoutItems[0]))) {
-        layoutItems[layoutCount].handle = c;
-        layoutItems[layoutCount].page = page;
-        layoutItems[layoutCount++].id = id;
-        SendMessageW(c, WM_SETFONT, (WPARAM)layoutFont, FALSE);
+    if (!c) return NULL;
+    if (layoutCount >= (int)(sizeof(layoutItems) / sizeof(layoutItems[0]))) {
+        /* Registry full: destroy immediately so no orphan HWND leaks. */
+        DestroyWindow(c);
+        return NULL;
     }
+    layoutItems[layoutCount].handle = c;
+    layoutItems[layoutCount].page = page;
+    layoutItems[layoutCount++].id = id;
+    SendMessageW(c, WM_SETFONT, (WPARAM)layoutFont, FALSE);
     return c;
 }
 
@@ -261,7 +274,7 @@ void buildLayout(HWND root, int chinese)
     layoutAdvanced();
     layoutButtons();
     layoutMapping();
-    layoutLabel(-1, 105, L"", 14, 398, 270, 13);
+    layoutControl(-1, 105, L"STATIC", L"", SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, 0, 14, 398, 270, 13);
     layoutControl(-1, 111, L"STATIC", L"", SS_RIGHT | SS_NOPREFIX, 0, 288, 398, 144, 13);
     layoutButton(-1, 108, layoutText(L"Export…", L"导出…"), 14, 414, 55, 16);
     layoutButton(-1, 109, layoutText(L"Import…", L"导入…"), 75, 414, 55, 16);

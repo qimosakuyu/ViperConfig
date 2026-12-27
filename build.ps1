@@ -3,7 +3,7 @@ param([string]$Compiler = 'tcc')
 
 $ErrorActionPreference = 'Stop'
 
-function Assert-PeAmd64([string]$Path) {
+function Assert-PeAmd64([string]$Path, [switch]$RequireHardening) {
     $bytes = [IO.File]::ReadAllBytes($Path)
     if ($bytes.Length -lt 0x44 -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
         throw "Not a valid PE file: $Path"
@@ -17,6 +17,17 @@ function Assert-PeAmd64([string]$Path) {
     $machine = [BitConverter]::ToUInt16($bytes, $peOff + 4)
     if ($machine -ne 0x8664) {
         throw "Expected AMD64 PE (0x8664), got 0x$($machine.ToString('X4')): $Path"
+    }
+    if ($RequireHardening) {
+        $optOff = $peOff + 24
+        if (($optOff + 72) -gt $bytes.Length) {
+            throw "Truncated PE optional header: $Path"
+        }
+        $magic = [BitConverter]::ToUInt16($bytes, $optOff)
+        $dllChars = [BitConverter]::ToUInt16($bytes, $optOff + 70)
+        if ($magic -ne 0x020B -or (($dllChars -band 0x0160) -ne 0x0160)) {
+            throw "Expected PE32+ ASLR/HighEntropy/DEP (0x0160), got magic=0x$($magic.ToString('X4')) dllChars=0x$($dllChars.ToString('X4')): $Path"
+        }
     }
 }
 
@@ -105,7 +116,7 @@ if ($name -eq 'tcc') {
 } elseif ($name -eq 'zig') {
     $prefix = @('cc', '-target', 'x86_64-windows-gnu')
     $warn = @('-Wall', '-Wextra', '-Werror')
-    $gui = @('-Os', '-s', '-Wl,--subsystem,windows')
+    $gui = @('-Os', '-s', '-static', '-Wl,--subsystem,windows', '-Wl,--dynamicbase', '-Wl,--high-entropy-va', '-Wl,--nxcompat')
 } elseif ($name -match '(^|-)gcc(-[0-9.]+)?$') {
     $warn = @('-Wall', '-Wextra', '-Werror')
     $gui = @('-mwindows', '-Os', '-s', '-Wl,--no-insert-timestamp', '-Wl,--dynamicbase,--nxcompat,--high-entropy-va')
@@ -132,7 +143,7 @@ try {
 
     & $cc @prefix @warn @gui main.c settings.c transport.c -luser32 -lgdi32 -o $candidate
     if ($LASTEXITCODE -ne 0) { throw "Application build failed ($LASTEXITCODE)." }
-    Assert-PeAmd64 $candidate
+    if ($name -ne 'tcc') { Assert-PeAmd64 $candidate -RequireHardening } else { Assert-PeAmd64 $candidate }
     $icoPath = Join-Path $PSScriptRoot 'assets\razerconfig.ico'
     if (Test-Path -LiteralPath $icoPath -PathType Leaf) { $fr = Set-PeIcon $candidate $icoPath; Write-Output "EMBEDDED ICON assets\razerconfig.ico ($fr frames)" }
     foreach ($language in '--en', '--zh') {

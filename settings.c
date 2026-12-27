@@ -51,8 +51,11 @@ int writeStages(Byte previous[38], Byte desired[38])
     size = 3 + 7 * desired[2];
     if (!memcmp(fresh, desired, size)) return 1;
     memcpy(req, desired, size);
-    if (!command(4, 6, req, 80, out) || !readStages(fresh)) return 0;
-    return !memcmp(fresh, desired, size);
+    if (!command(4, 6, req, 80, out)) return 0;
+    for (i = 0; i < 3; ++i) {
+        if (readStages(fresh) && !memcmp(fresh, desired, size)) return 1;
+    }
+    return 0;
 }
 
 int readActiveStage(int *stage)
@@ -283,8 +286,8 @@ int readWirelessRateStored(int *rate)
 
 static int polling(int write, int value, int *result)
 {
-    Byte args[2] = {0}, out[80], prevCode = 0, prevStoredCode = 0;
-    int wireless = connectedPid() == 0xc1, i, j, code, stored, prevRate = 0, prevStored = 0, hasPrevStored = 0;
+    Byte args[2] = {0}, out[80], prevCode = 0, prevStoredCode = 0, prevWiredCode = 0;
+    int wireless = connectedPid() == 0xc1, i, j, code, stored, prevRate = 0, prevStored = 0, hasPrevStored = 0, hasPrevWired = 0;
     if (!wireless && connectedPid() != 0xc0) return 0;
     if (write) {
         if (wireless) {
@@ -307,9 +310,18 @@ static int polling(int write, int value, int *result)
                 return 0;
             }
         } else {
+            Byte q[1] = {0};
             if (value != 125 && value != 250 && value != 500 && value != 1000) return 0;
+            if (command(0, 0x85, q, 1, out) &&
+                (out[0] == 1 || out[0] == 2 || out[0] == 4 || out[0] == 8)) {
+                prevWiredCode = out[0];
+                hasPrevWired = 1;
+            }
             args[0] = (Byte)(1000 / value);
-            if (!command(0, 5, args, 1, out)) return 0;
+            if (!command(0, 5, args, 1, out)) {
+                if (hasPrevWired) { args[0] = prevWiredCode; if (!command(0, 5, args, 1, out)) presetRollbackFailed = 1; }
+                return 0;
+            }
         }
     }
     if (wireless) {
@@ -330,11 +342,24 @@ static int polling(int write, int value, int *result)
         return 1;
     }
     args[0] = 0;
-    if (!command(0, 0x85, args, 1, out)) return 0;
+    if (!command(0, 0x85, args, 1, out) ||
+        (out[0] != 1 && out[0] != 2 && out[0] != 4 && out[0] != 8)) {
+        if (write && hasPrevWired) {
+            args[0] = prevWiredCode;
+            if (!command(0, 5, args, 1, out)) presetRollbackFailed = 1;
+        }
+        return 0;
+    }
     code = out[0];
-    if (code != 1 && code != 2 && code != 4 && code != 8) return 0;
     *result = 1000 / code;
-    return !write || *result == value;
+    if (write && *result != value) {
+        if (hasPrevWired) {
+            args[0] = prevWiredCode;
+            if (!command(0, 5, args, 1, out)) presetRollbackFailed = 1;
+        }
+        return 0;
+    }
+    return 1;
 }
 
 static int lodMode(Byte out[80])

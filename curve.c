@@ -194,11 +194,18 @@ static LRESULT CALLBACK curveCanvasProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
     case WM_ERASEBKGND:
         return 1;
     case WM_PAINT: {
+        /* GDI pairing audit (P2): bg brush is used only with FillRect (never
+           selected, safe to DeleteObject directly); grid/base/th/line pens are
+           all restored via oldPen before deletion; nodePen/nodeBr/actBr are
+           deselected (linePen re-selected) before deletion; oldFont is
+           restored. Every creation below has exactly one deletion on this
+           single exit path — zero leaks by construction. */
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(w, &ps);
         RECT cl, pr;
         int m = currentCurveMode(), th = (m >= 0 && m <= 3 && state.threshOK[m]) ? pendingThresh[m] : 0;
         int i, curveReady = (m != 3) || !online || customCurveAvailable();
+        int savedDc = SaveDC(dc);
         HBRUSH bg = CreateSolidBrush(online ? RGB(252, 253, 255) : RGB(240, 240, 240));
         HPEN gridPen = CreatePen(PS_SOLID, 1, RGB(224, 229, 236));
         HPEN basePen = CreatePen(PS_DOT, 1, RGB(150, 160, 175));
@@ -260,9 +267,9 @@ static LRESULT CALLBACK curveCanvasProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
                     SelectObject(dc, oldB);
                 }
                 SelectObject(dc, linePen);
-                DeleteObject(nodePen);
-                DeleteObject(nodeBr);
-                DeleteObject(actBr);
+                if (nodePen) DeleteObject(nodePen);
+                if (nodeBr) DeleteObject(nodeBr);
+                if (actBr) DeleteObject(actBr);
             }
         }
         {
@@ -282,11 +289,12 @@ static LRESULT CALLBACK curveCanvasProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
         }
         SelectObject(dc, oldPen);
         SelectObject(dc, oldFont);
-        DeleteObject(bg);
-        DeleteObject(gridPen);
-        DeleteObject(basePen);
-        DeleteObject(thPen);
-        DeleteObject(linePen);
+        if (savedDc) RestoreDC(dc, savedDc);
+        if (bg) DeleteObject(bg);
+        if (gridPen) DeleteObject(gridPen);
+        if (basePen) DeleteObject(basePen);
+        if (thPen) DeleteObject(thPen);
+        if (linePen) DeleteObject(linePen);
         EndPaint(w, &ps);
         return 0;
     }

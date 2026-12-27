@@ -11,6 +11,7 @@ enum {
     RECEIVER_TX = 0xff,
     DEVICE_LIMIT = 32
 };
+enum { ST_IO_ERROR = -1, ST_SHORT_REPLY = -2, ST_ACCESS_DENIED = -3, ST_DISCONNECTED = -4 };
 
 typedef struct {
     DWORD cbSize;
@@ -62,6 +63,8 @@ static volatile LONG guardState;
 static HANDLE active = INVALID_HANDLE_VALUE;
 static int activePid, deviceCount;
 static int discoveredPids[DEVICE_LIMIT];
+static wchar_t discoveredIdentities[DEVICE_LIMIT][80];
+static int discoveredProbed[DEVICE_LIMIT];
 wchar_t deviceNames[DEVICE_LIMIT][128];
 wchar_t devicePaths[DEVICE_LIMIT][512];
 
@@ -115,6 +118,8 @@ static HANDLE openFeature(const wchar_t *path) {
     return CreateFileW(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
                        OPEN_EXISTING, 0, NULL);
 }
+static HANDLE (*openFeatureFn)(const wchar_t *) = openFeature;
+static BOOL (WINAPI *closeTransportHandle)(HANDLE);
 
 static int compatible(HANDLE h) {
     ViperAttributes attr = { sizeof(attr), 0, 0, 0 };
@@ -146,10 +151,10 @@ static void addInterface(const wchar_t *path) {
         if (!wcsstr(upper, L"VID_1532") ||
             (!wcsstr(upper, L"PID_00C0") && !wcsstr(upper, L"PID_00C1"))) return;
     }
-    h = openFeature(path);
+    h = openFeatureFn(path);
     if (h == INVALID_HANDLE_VALUE) return;
     pid = compatible(h);
-    CloseHandle(h);
+    closeTransportHandle(h);
     if (!pid) return;
     /* Preserve the PnP instance fragment so equal-model choices look distinct. */
     instance = wcschr(path, L'#');
@@ -160,13 +165,49 @@ static void addInterface(const wchar_t *path) {
     if (n >= 80) n = 79;
     memcpy(id, instance, n * sizeof(wchar_t));
     id[n] = 0;
+    {
+        int dupIdx = -1;
+        for (i = 0; i < deviceCount; ++i) {
+            if (discoveredPids[i] == pid && discoveredIdentities[i][0] &&
+                !_wcsicmp(discoveredIdentities[i], id)) {
+                dupIdx = i;
+                break;
+            }
+        }
+        if (dupIdx >= 0) {
+            int rankNew = -1;
+            {
+                HANDLE hNew = openFeatureFn(path);
+                if (hNew != INVALID_HANDLE_VALUE) {
+                    rankNew = 1;
+                    closeTransportHandle(hNew);
+                }
+            }
+            if (discoveredProbed[dupIdx] < 0) {
+                HANDLE hOld = openFeatureFn(devicePaths[dupIdx]);
+                if (hOld != INVALID_HANDLE_VALUE) {
+                    discoveredProbed[dupIdx] = 1;
+                    closeTransportHandle(hOld);
+                } else {
+                    discoveredProbed[dupIdx] = -1;
+                }
+            }
+            if (rankNew > discoveredProbed[dupIdx]) {
+                lstrcpynW(devicePaths[dupIdx], path, 512);
+                discoveredProbed[dupIdx] = rankNew;
+            }
+            return;
+        }
+    }
     lstrcpynW(deviceNames[deviceCount], pid == 0xc0 ? L"Viper V3 Pro USB  " : L"Viper V3 Pro Wireless  ", 128);
     {
         int curLen = lstrlenW(deviceNames[deviceCount]);
         if (curLen < 127) lstrcpynW(deviceNames[deviceCount] + curLen, id, 128 - curLen);
     }
     lstrcpynW(devicePaths[deviceCount], path, 512);
+    lstrcpynW(discoveredIdentities[deviceCount], id, 80);
     discoveredPids[deviceCount] = pid;
+    discoveredProbed[deviceCount] = -1;
     ++deviceCount;
 }
 
@@ -215,6 +256,23 @@ static int matches(const BYTE *r, const BYTE *t) {
            r[8] == t[8] && r[89] == packetXor(r);
 }
 
+static BOOL WINAPI defaultCloseTransportHandle(HANDLE h) { return CloseHandle(h); }
+static BOOL (WINAPI *closeTransportHandle)(HANDLE) = defaultCloseTransportHandle;
+
+static int classifyIoError(HANDLE h) {
+    DWORD err = GetLastError();
+    if (err == ERROR_ACCESS_DENIED) return ST_ACCESS_DENIED;
+    if (err == ERROR_DEVICE_NOT_CONNECTED || err == ERROR_GEN_FAILURE || err == ERROR_INVALID_HANDLE) {
+        if (h != INVALID_HANDLE_VALUE && h == active) {
+            active = INVALID_HANDLE_VALUE;
+            activePid = 0;
+            if (err != ERROR_INVALID_HANDLE && closeTransportHandle) closeTransportHandle(h);
+        }
+        return ST_DISCONNECTED;
+    }
+    return ST_IO_ERROR;
+}
+
 static int exchangeStatus(HANDLE h, int txid, int cls, int cmd, const BYTE *args,
                           int len, BYTE *out, int *replyStatus) {
     BYTE t[REPORT_BYTES] = {0}, r[REPORT_BYTES];
@@ -235,12 +293,12 @@ static int exchangeStatus(HANDLE h, int txid, int cls, int cmd, const BYTE *args
     for (attempt = 0; attempt < 3; ++attempt) {
         int busyReply = 0;
         if (replyStatus) *replyStatus = -1;
-        if (!api.set(h, t, REPORT_BYTES)) return 0;
+        if (!api.set(h, t, REPORT_BYTES)) { if (replyStatus) *replyStatus = classifyIoError(h); return 0; }
         Sleep(attempt ? 65 : 30);
         matched = 0;
         for (poll = 0; poll < 5; ++poll) {
             memset(r, 0, sizeof(r));
-            if (!api.get(h, r, REPORT_BYTES)) return 0;
+            if (!api.get(h, r, REPORT_BYTES)) { if (replyStatus) *replyStatus = classifyIoError(h); return 0; }
             matched = matches(r, t);
             if (matched && replyStatus) *replyStatus = r[1];
             if (matched && cls == 0x0b && cmd == 0x86 &&
@@ -253,6 +311,10 @@ static int exchangeStatus(HANDLE h, int txid, int cls, int cmd, const BYTE *args
             if (matched && r[1] == 2) {
                 int rlen = r[6];
                 int need = 0;
+                if (rlen > ARG_BYTES) {
+                    if (replyStatus) *replyStatus = -1;
+                    return 0;
+                }
                 if (cls == 0x0b && cmd == 0x86) need = (t[9] == 0x1f ? 17 : 4);
                 else if (cls == 0x00 && cmd == 0x81) need = 2;
                 else if (cls == 0x00 && cmd == 0x87) need = 4;
@@ -384,7 +446,7 @@ void disconnectDevice(void) {
 int command(int cls, int cmd, unsigned char *args, int len, unsigned char out[80]) {
     int ok;
     enterTransport();
-    ok = exchange(active, MOUSE_TX, cls, cmd, args, len, out);
+    ok = activePid != 0 && exchange(active, MOUSE_TX, cls, cmd, args, len, out);
     LeaveCriticalSection(&guard);
     return ok;
 }

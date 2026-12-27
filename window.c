@@ -1,4 +1,178 @@
+#include <stddef.h>
+#include <tlhelp32.h>
 #include "profile.c"
+
+typedef struct {
+    DWORD dbch_size;
+    DWORD dbch_devicetype;
+    DWORD dbch_reserved;
+} RAZER_DEV_BROADCAST_HDR;
+
+typedef struct {
+    DWORD dbcc_size;
+    DWORD dbcc_devicetype;
+    DWORD dbcc_reserved;
+    GUID dbcc_classguid;
+    wchar_t dbcc_name[1];
+} RAZER_DEV_BROADCAST_DEVICEINTERFACE_W;
+
+static const GUID RAZER_GUID_HID = {0x4D1E55B2, 0xF16F, 0x11CF, {0x88, 0xCB, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30}};
+static const GUID RAZER_GUID_USB = {0xA5DCBF10, 0x6530, 0x11D2, {0x90, 0x1F, 0x00, 0xC0, 0x4F, 0xB9, 0x51, 0xED}};
+static HDEVNOTIFY devNotifyHid = NULL, devNotifyUsb = NULL;
+static int synapseWarnAccepted = 0;
+static int lastWirelessNoReply = 0, hotplugFastPending = 0, hotplugScanActive = 0;
+
+static int isRazerDeviceInterfaceNameN(const wchar_t *name, size_t maxChars) {
+    size_t i;
+    if (!name || maxChars < 8 || !name[0]) return 0;
+    for (i = 0; i < maxChars && name[i]; ++i) {
+        if (i + 8 <= maxChars &&
+            (name[i] == L'V' || name[i] == L'v') && (name[i + 1] == L'I' || name[i + 1] == L'i') &&
+            (name[i + 2] == L'D' || name[i + 2] == L'd') && name[i + 3] == L'_' &&
+            name[i + 4] == L'1' && name[i + 5] == L'5' && name[i + 6] == L'3' && name[i + 7] == L'2')
+            return 1;
+        if (i + 12 <= maxChars &&
+            (name[i] == L'V' || name[i] == L'v') && (name[i + 1] == L'I' || name[i + 1] == L'i') &&
+            (name[i + 2] == L'D' || name[i + 2] == L'd') && name[i + 3] == L'&' &&
+            name[i + 4] == L'0' && name[i + 5] == L'0' && name[i + 6] == L'0' && name[i + 7] == L'2' &&
+            name[i + 8] == L'1' && name[i + 9] == L'5' && name[i + 10] == L'3' && name[i + 11] == L'2')
+            return 1;
+    }
+    return 0;
+}
+
+static int isRazerConflictProcessTier(const wchar_t *exeName) {
+    static const wchar_t *const primaryProcs[] = {
+        L"RazerAppEngine.exe",
+        L"Razer Synapse 3.exe",
+        L"Razer Synapse Service.exe",
+        L"Razer Synapse Service Process.exe",
+        L"RzSynapse.exe",
+        L"razer_elevation_service.exe",
+        L"RzActionSvc.exe"
+    };
+    static const wchar_t *const companionProcs[] = {
+        L"Razer Central.exe",
+        L"RazerCentralService.exe",
+        L"GameManagerService.exe",
+        L"GameManagerService3.exe",
+        L"RzSDKServer.exe",
+        L"RzChromaStreamServer.exe"
+    };
+    const wchar_t *base, *s;
+    size_t i;
+    if (!exeName || !exeName[0]) return 0;
+    base = exeName;
+    for (s = exeName; *s; ++s)
+        if (*s == L'\\' || *s == L'/') base = s + 1;
+    for (i = 0; i < sizeof(primaryProcs) / sizeof(primaryProcs[0]); ++i)
+        if (_wcsicmp(base, primaryProcs[i]) == 0) return 2;
+    for (i = 0; i < sizeof(companionProcs) / sizeof(companionProcs[0]); ++i)
+        if (_wcsicmp(base, companionProcs[i]) == 0) return 1;
+    return 0;
+}
+
+static int isRazerConflictProcessName(const wchar_t *exeName) {
+    return isRazerConflictProcessTier(exeName) > 0;
+}
+
+static int shouldConfirmSynapseWrite(const wchar_t *procName, int tier, int accepted) {
+    return procName && procName[0] && tier >= 2 && !accepted;
+}
+
+static int refreshSynapseConflict(void) {
+    HANDLE snap;
+    PROCESSENTRY32W pe;
+    int bestTier = 0;
+    wchar_t bestName[80];
+    if (offline) return synapseConflictTier;
+    bestName[0] = 0;
+    synapseConflictProc[0] = 0;
+    synapseConflictTier = 0;
+    snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return 0;
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            int tier = isRazerConflictProcessTier(pe.szExeFile);
+            if (tier > bestTier) {
+                bestTier = tier;
+                lstrcpynW(bestName, pe.szExeFile, (int)(sizeof(bestName) / sizeof(bestName[0])));
+                if (bestTier >= 2) break;
+            }
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    if (bestTier > 0) {
+        lstrcpynW(synapseConflictProc, bestName, (int)(sizeof(synapseConflictProc) / sizeof(synapseConflictProc[0])));
+        synapseConflictTier = bestTier;
+    }
+    if (bestTier < 2) synapseWarnAccepted = 0;
+    return synapseConflictTier;
+}
+
+static void registerRazerDeviceNotifications(HWND w) {
+    RAZER_DEV_BROADCAST_DEVICEINTERFACE_W flt;
+    memset(&flt, 0, sizeof(flt));
+    flt.dbcc_size = sizeof(flt);
+    flt.dbcc_devicetype = 5;
+    flt.dbcc_classguid = RAZER_GUID_HID;
+    devNotifyHid = RegisterDeviceNotificationW(w, &flt, 0);
+    flt.dbcc_classguid = RAZER_GUID_USB;
+    devNotifyUsb = RegisterDeviceNotificationW(w, &flt, 0);
+}
+
+static void unregisterRazerDeviceNotifications(void) {
+    if (devNotifyHid) { UnregisterDeviceNotification(devNotifyHid); devNotifyHid = NULL; }
+    if (devNotifyUsb) { UnregisterDeviceNotification(devNotifyUsb); devNotifyUsb = NULL; }
+}
+
+static HANDLE acquireSingleInstanceMutex(const wchar_t *name, int *alreadyRunning) {
+    HANDLE h;
+    DWORD err;
+    if (alreadyRunning) *alreadyRunning = 0;
+    SetLastError(0);
+    h = CreateMutexW(NULL, FALSE, name);
+    err = GetLastError();
+    if (((h && err == ERROR_ALREADY_EXISTS) || (!h && err == ERROR_ACCESS_DENIED)) && alreadyRunning)
+        *alreadyRunning = 1;
+    return h;
+}
+
+static void activateExistingInstance(void) {
+    int attempt;
+    HWND existing = NULL;
+    typedef BOOL (WINAPI *QueryFullNameFn)(HANDLE, DWORD, LPWSTR, PDWORD);
+    QueryFullNameFn queryName = NULL;
+    FARPROC qp = GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "QueryFullProcessImageNameW");
+    if (qp) memcpy(&queryName, &qp, sizeof(queryName));
+    for (attempt = 0; attempt < 10; ++attempt) {
+        existing = FindWindowW(L"ViperOP1Config", NULL);
+        if (existing) break;
+        Sleep(25);
+    }
+    if (!existing) return;
+    if (queryName) {
+        DWORD pid = 0;
+        wchar_t selfPath[512], targetPath[512];
+        DWORD selfLen = GetModuleFileNameW(NULL, selfPath, 512);
+        GetWindowThreadProcessId(existing, &pid);
+        if (pid && selfLen > 0 && selfLen < 512) {
+            HANDLE proc = OpenProcess(0x1000, FALSE, pid);
+            if (proc) {
+                DWORD tLen = 512;
+                int same = queryName(proc, 0, targetPath, &tLen) && _wcsicmp(selfPath, targetPath) == 0;
+                CloseHandle(proc);
+                if (!same) return;
+            } else if (GetLastError() != ERROR_ACCESS_DENIED) {
+                return;
+            }
+        }
+    }
+    ShowWindow(existing, SW_SHOW);
+    if (IsIconic(existing)) ShowWindow(existing, SW_RESTORE);
+    SetForegroundWindow(existing);
+}
 
 typedef struct {
     int active;
@@ -83,9 +257,14 @@ static int awaitingChange(void) {
     return 0;
 }
 
+static int rebuilding = 0;
+
 static void rebuild(void) {
+    if (rebuilding) return;
+    rebuilding = 1;
     registerCurveCanvas();
     rendering = 1; buildLayout(root, zh); options(); render(); showPage(page);
+    rebuilding = 0;
 }
 
 static void fakeDevice(void) {
@@ -134,6 +313,42 @@ static const wchar_t *connectionStatus(int wirelessNoReply) {
                   L"检测到无线接收器，鼠标可能正在休眠。请晃动鼠标后点刷新。");
     if (deviceCount > 1) return tr(L"Select the device to configure.", L"请选择要配置的设备。");
     return tr(L"Waiting for device. Reconnect or refresh.", L"等待设备。可重新连接或刷新。");
+}
+
+static void setConnectionStatus(int wirelessNoReply) {
+    lastWirelessNoReply = wirelessNoReply;
+    if (!offline) refreshSynapseConflict();
+    status(connectionStatus(wirelessNoReply));
+}
+
+static int confirmSynapseWriteSafe(void) {
+    wchar_t msg[320];
+    int choiceBtn, hadChange;
+    if (offline) return 1;
+    if (dialogOpen || busy || closing) return 0;
+    refreshSynapseConflict();
+    if (!shouldConfirmSynapseWrite(synapseConflictProc, synapseConflictTier, synapseWarnAccepted)) return 1;
+    formatArray(msg, tr(L"Razer background process (%ls) is currently running.\n\nWriting settings while Razer Synapse is active can cause HID contention or partial writes. Exit Razer Synapse first, or click Yes to continue (muted until Synapse exits or device changes).",
+                        L"检测到雷云后台进程（%ls）正在运行。\n\n与雷云并发写入可能导致 HID 通道抢占或写入不完整。建议先退出雷云，或点击“是”继续（在雷云退出或切换设备前不再重复提示）。"),
+                synapseConflictProc);
+    dialogOpen = 1;
+    choiceBtn = MessageBoxW(root, msg, L"ViperConfig", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
+    hadChange = changePending;
+    dialogOpen = 0;
+    if (closing) { DestroyWindow(root); return 0; }
+    flushPendingDeviceChange();
+    if (choiceBtn == IDYES) {
+        if (busy || !IsWindow(root)) return 0;
+        if (hadChange) {
+            status(tr(L"Device changed during confirmation. Refresh before applying.",
+                      L"确认期间设备状态已变化，请先刷新后再应用。"));
+            return 0;
+        }
+        synapseWarnAccepted = 1;
+        return 1;
+    }
+    setConnectionStatus(lastWirelessNoReply);
+    return 0;
 }
 
 static void retainDormantSensorDrafts(const Job *doneJob) {
@@ -470,14 +685,21 @@ static void done(void) {
         }
         status(msg);
     } else {
+        if (!sameDevice) synapseWarnAccepted = 0;
+        lastWirelessNoReply = job.wirelessNoReply;
         syncRatePersistState(&job, sameDevice);
         clearChanges(); render();
-        if (online && savedDraft.active && wcscmp(savedDraft.devicePath, selectedPath) == 0) {
+        if (online && savedDraft.active && _wcsicmp(savedDraft.devicePath, selectedPath) == 0) {
             restoreSavedDraftIfMatching();
             status(tr(L"Device reconnected; unconfirmed edits restored.", L"设备已重连，未确认的编辑已恢复。"));
         } else {
             if (online) savedDraft.active = 0;
-            status(connectionStatus(job.wirelessNoReply));
+            setConnectionStatus(job.wirelessNoReply);
+        }
+        if (hotplugScanActive && job.action == SCAN) {
+            hotplugScanActive = 0;
+            if (!offline && (!online || job.wirelessNoReply) && !closing)
+                SetTimer(root, TIMER_HOTPLUG_RETRY, 1800, NULL);
         }
     }
     flushPendingDeviceChange();
@@ -508,6 +730,7 @@ static void handleControl(int id, int event) {
     if (rendering || busy) return;
     if (id == 106 && event == BN_CLICKED) {
         if (!collect()) { status(tr(L"Check the highlighted values first.", L"输入值超出范围，请先修正。")); return; }
+        if (!confirmSynapseWriteSafe()) return;
         clearPresetRollbackFailed();
         clearLodRollbackFailed();
         clearCurveRestoreFailed();
@@ -547,7 +770,7 @@ static void handleControl(int id, int event) {
         EnableWindow(ui(211), online && choice(201) == 3);
         choose(510, layer); maps(); SendMessageW(ui(511), LB_SETCURSEL, savedTarget, 0); choose(513, donor);
         rendering = 0; syncCurveControlsForMode(); inputsChanged();
-        status(offline ? tr(L"Offline preview", L"离线预览") : connectionStatus(job.wirelessNoReply));
+        if (offline) status(tr(L"Offline preview", L"离线预览")); else setConnectionStatus(lastWirelessNoReply);
         return;
     }
     if (id == 102 && event == BN_CLICKED) {
@@ -666,7 +889,10 @@ static LRESULT CALLBACK windowProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         HICON hSm  = (HICON)LoadImageW(hi, MAKEINTRESOURCEW(1), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR | LR_SHARED);
         if (hBig) SendMessageW(w, WM_SETICON, ICON_BIG, (LPARAM)hBig);
         if (hSm)  SendMessageW(w, WM_SETICON, ICON_SMALL, (LPARAM)hSm);
-        root = w; rebuild(); return 0;
+        root = w;
+        if (safeModeDiagnostics()) { DestroyWindow(w); return 0; }
+        if (!offline) registerRazerDeviceNotifications(w);
+        rebuild(); return 0;
     }
     case WM_COMMAND: handleControl(LOWORD(wp), HIWORD(wp)); return 0;
     case WM_HSCROLL:
@@ -683,14 +909,30 @@ static LRESULT CALLBACK windowProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_DEVICECHANGE:
         if (!offline && (wp == 7 || wp == 0x8000 || wp == 0x8004)) {
-            if (busy || dialogOpen) changePending = 1;
-            else SetTimer(w, 9, 600, NULL);
+            if ((wp == 0x8000 || wp == 0x8004) && lp) {
+                const RAZER_DEV_BROADCAST_HDR *hdr = (const RAZER_DEV_BROADCAST_HDR *)lp;
+                if (hdr->dbch_size < sizeof(RAZER_DEV_BROADCAST_HDR)) break;
+                if (hdr->dbch_devicetype == 5) {
+                    size_t nameOff = offsetof(RAZER_DEV_BROADCAST_DEVICEINTERFACE_W, dbcc_name);
+                    const RAZER_DEV_BROADCAST_DEVICEINTERFACE_W *dif = (const RAZER_DEV_BROADCAST_DEVICEINTERFACE_W *)lp;
+                    if (hdr->dbch_size < nameOff + sizeof(wchar_t)) break;
+                    if (!isRazerDeviceInterfaceNameN(dif->dbcc_name, (hdr->dbch_size - nameOff) / sizeof(wchar_t))) break;
+                }
+            }
+            if (busy || dialogOpen) { changePending = 1; if (wp == 0x8000) hotplugScanActive = 1; }
+            else if (wp == 0x8000 || wp == 0x8004) {
+                hotplugFastPending = 1;
+                hotplugScanActive = (wp == 0x8000);
+                SetTimer(w, 9, wp == 0x8000 ? 500 : 250, NULL);
+            } else if (!hotplugFastPending) {
+                SetTimer(w, 9, 600, NULL);
+            }
         }
         break;
     case WM_POWERBROADCAST:
         if (!offline && (wp == PBT_APMRESUMEAUTOMATIC || wp == PBT_APMRESUMESUSPEND)) {
             if (busy || dialogOpen) changePending = 1;
-            else { SetTimer(w, 9, 1200, NULL); SetTimer(w, 11, 4200, NULL); }
+            else { SetTimer(w, 9, 1200, NULL); SetTimer(w, TIMER_WAKE_RETRY, 4200, NULL); }
             return TRUE;
         }
         break;
@@ -706,6 +948,7 @@ static LRESULT CALLBACK windowProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (wp == 9) {
             KillTimer(w, 9);
+            hotplugFastPending = 0;
             if (busy || dialogOpen) changePending = 1;
             else if (!offline) {
                 if (awaitingChange())
@@ -714,9 +957,9 @@ static LRESULT CALLBACK windowProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         }
-        if (wp == 11) {
-            KillTimer(w, 11);
-            if (!offline && !online && !busy && !dialogOpen && !awaitingChange()) refresh(selectedPath, SCAN);
+        if (wp == TIMER_WAKE_RETRY || wp == TIMER_HOTPLUG_RETRY) {
+            KillTimer(w, (UINT_PTR)wp);
+            if (!offline && (!online || lastWirelessNoReply) && !busy && !dialogOpen && !awaitingChange()) refresh(selectedPath, SCAN);
             return 0;
         }
         break;
@@ -730,8 +973,19 @@ static LRESULT CALLBACK windowProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             return (LRESULT)GetSysColorBrush(COLOR_BTNFACE);
         }
         break;
-    case WM_CLOSE: if (busy) { closing = 1; return 0; } DestroyWindow(w); return 0;
-    case WM_DESTROY: stopTiming(); destroyLayout(); PostQuitMessage(0); return 0;
+    case 0x02E0: /* WM_DPICHANGED */
+        if (lp) {
+            const RECT *rc = (const RECT *)lp;
+            SetWindowPos(w, NULL, rc->left, rc->top, rc->right - rc->left, rc->bottom - rc->top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        rebuild();
+        return 0;
+    case WM_CLOSE: if (busy || dialogOpen) { closing = 1; return 0; } DestroyWindow(w); return 0;
+    case WM_DESTROY:
+        KillTimer(w, 9); KillTimer(w, 10); KillTimer(w, TIMER_WATCH);
+        KillTimer(w, TIMER_WAKE_RETRY); KillTimer(w, TIMER_HOTPLUG_RETRY);
+        unregisterRazerDeviceNotifications(); stopTiming(); destroyLayout(); PostQuitMessage(0); return 0;
     }
     return DefWindowProcW(w, msg, wp, lp);
 }
@@ -1163,27 +1417,70 @@ out:
     return ok;
 }
 
+static int hasFlag(const char *cmd, const char *flag) {
+    size_t flen = flag ? strlen(flag) : 0;
+    if (!cmd || !flen) return 0;
+    while (*cmd) {
+        const char *start;
+        size_t size;
+        while (*cmd == ' ' || *cmd == '\t' || *cmd == '\r' || *cmd == '\n') ++cmd;
+        if (!*cmd) break;
+        if (*cmd == '"') {
+            start = ++cmd;
+            while (*cmd && *cmd != '"') ++cmd;
+            size = (size_t)(cmd - start);
+            if (*cmd == '"') ++cmd;
+        } else {
+            start = cmd;
+            while (*cmd && *cmd != ' ' && *cmd != '\t' && *cmd != '\r' && *cmd != '\n') ++cmd;
+            size = (size_t)(cmd - start);
+        }
+        if (size == flen && !memcmp(start, flag, size)) return 1;
+    }
+    return 0;
+}
+
 int WINAPI WinMain(HINSTANCE instance, HINSTANCE prev, LPSTR commandLine, int show) {
     WNDCLASSW wc = {0}; MSG msg; RECT rect; HWND w;
-    int selftest = strstr(commandLine, "--selftest") != NULL;
-    HMODULE cc = LoadLibraryExW(L"comctl32.dll", NULL, 0x00000800); void (WINAPI *init)(void) = NULL;
+    HANDLE instanceMutex = NULL;
+    int alreadyRunning = 0;
+    int selftest = hasFlag(commandLine, "--selftest");
+    BOOL (WINAPI *setDllDirs)(DWORD) = NULL;
+    HMODULE cc = NULL; void (WINAPI *init)(void) = NULL;
     BOOL (WINAPI *aware)(void) = NULL;
     (void)prev;
-    loadProc(&aware, sizeof aware, GetModuleHandleW(L"user32.dll"), "SetProcessDPIAware");
-    if (aware) aware();
+    loadProc(&setDllDirs, sizeof setDllDirs, GetModuleHandleW(L"kernel32.dll"), "SetDefaultDllDirectories");
+    if (setDllDirs) setDllDirs(0x00000800);
+    cc = LoadLibraryExW(L"comctl32.dll", NULL, 0x00000800);
+    {
+        BOOL (WINAPI *setDpiCtx)(HANDLE) = NULL;
+        loadProc(&setDpiCtx, sizeof setDpiCtx, GetModuleHandleW(L"user32.dll"), "SetProcessDpiAwarenessContext");
+        if (!setDpiCtx || !setDpiCtx((HANDLE)(LONG_PTR)-4)) {
+            loadProc(&aware, sizeof aware, GetModuleHandleW(L"user32.dll"), "SetProcessDPIAware");
+            if (aware) aware();
+        }
+    }
     if (!cc) return 2;
     loadProc(&init, sizeof init, cc, "InitCommonControls");
     if (!init) return 2;
     init();
-    offline = selftest || strstr(commandLine, "--preview") != NULL;
-    zh = strstr(commandLine, "--en") == NULL && (GetUserDefaultUILanguage() & 1023) == 4;
-    if (strstr(commandLine, "--zh")) zh = 1;
+    offline = selftest || hasFlag(commandLine, "--preview");
+    zh = !hasFlag(commandLine, "--en") && (GetUserDefaultUILanguage() & 1023) == 4;
+    if (hasFlag(commandLine, "--zh")) zh = 1;
     if (offline) fakeDevice();
+    else {
+        instanceMutex = acquireSingleInstanceMutex(L"Local\\ViperConfig_SingleInstance_v1", &alreadyRunning);
+        if (alreadyRunning) {
+            activateExistingInstance();
+            if (instanceMutex) CloseHandle(instanceMutex);
+            return 0;
+        }
+    }
     QueryPerformanceFrequency(&frequency);
     wc.lpfnWndProc = windowProc; wc.hInstance = instance; wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
     wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
     wc.hCursor = LoadCursorW(NULL, MAKEINTRESOURCEW(32512)); wc.lpszClassName = L"ViperOP1Config";
-    if (!RegisterClassW(&wc)) return 3;
+    if (!RegisterClassW(&wc)) { if (instanceMutex) CloseHandle(instanceMutex); return 3; }
     SetRect(&rect, 0, 0, layoutWidth(), layoutHeight());
     {
         DWORD style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
@@ -1193,7 +1490,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE prev, LPSTR commandLine, int sh
             style, CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top,
             NULL, NULL, instance, NULL);
     }
-    if (!w) return 4;
+    if (!w) { if (instanceMutex) CloseHandle(instanceMutex); return 4; }
     if (selftest) {
         if (!testCompatibility()) return 39;
         {
@@ -1628,6 +1925,41 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE prev, LPSTR commandLine, int sh
             timingSummary(text, sizeof(text) / sizeof(wchar_t));
             if (!wcsstr(text, L"1000 Hz") || !wcsstr(text, L"1.000 ms")) return 27;
         }
+        /* Guardrails 1-3 offline self-test */
+        {
+            wchar_t mtxName[96];
+            int dup1 = -1, dup2 = -1;
+            formatArray(mtxName, L"Local\\ViperConfig_SelfTest_%lu_%lu", (unsigned long)GetCurrentProcessId(), (unsigned long)GetTickCount());
+            HANDLE m1 = acquireSingleInstanceMutex(mtxName, &dup1);
+            HANDLE m2 = acquireSingleInstanceMutex(mtxName, &dup2);
+            if (!m1 || dup1 != 0 || !m2 || dup2 != 1) {
+                if (m2) CloseHandle(m2);
+                if (m1) CloseHandle(m1);
+                return 247;
+            }
+            CloseHandle(m2); CloseHandle(m1);
+            if (isRazerConflictProcessTier(L"RazerAppEngine.exe") != 2 ||
+                isRazerConflictProcessTier(L"GameManagerService3.exe") != 1 ||
+                isRazerConflictProcessName(L"ViperConfig.exe") ||
+                !shouldConfirmSynapseWrite(L"RazerAppEngine.exe", 2, 0) ||
+                shouldConfirmSynapseWrite(L"RazerAppEngine.exe", 2, 1))
+                return 250;
+            {
+                struct { RAZER_DEV_BROADCAST_DEVICEINTERFACE_W hdr; wchar_t pad[64]; } ev;
+                memset(&ev, 0, sizeof(ev));
+                ev.hdr.dbcc_size = sizeof(ev);
+                ev.hdr.dbcc_devicetype = 5;
+                ev.hdr.dbcc_classguid = RAZER_GUID_HID;
+                offline = 0; dialogOpen = 1; changePending = 0;
+                lstrcpyW(ev.hdr.dbcc_name, L"\\\\?\\HID#VID_046D&PID_C094#1");
+                SendMessageW(w, WM_DEVICECHANGE, 0x8000, (LPARAM)&ev);
+                if (changePending != 0) { changePending = 0; dialogOpen = 0; offline = 1; return 253; }
+                lstrcpyW(ev.hdr.dbcc_name, L"\\\\?\\HID#VID_1532&PID_00C1#1");
+                SendMessageW(w, WM_DEVICECHANGE, 0x8000, (LPARAM)&ev);
+                if (changePending != 1) { changePending = 0; dialogOpen = 0; offline = 1; return 255; }
+                changePending = 0; dialogOpen = 0; hotplugFastPending = 0; hotplugScanActive = 0; offline = 1;
+            }
+        }
         DestroyWindow(w); return 0;
     }
     ShowWindow(w, show); UpdateWindow(w);
@@ -1636,5 +1968,6 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE prev, LPSTR commandLine, int sh
     while (GetMessageW(&msg, NULL, 0, 0) > 0)
         if (!IsDialogMessageW(w, &msg)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
     if (!offline) disconnectDevice();
+    if (instanceMutex) CloseHandle(instanceMutex);
     return 0;
 }

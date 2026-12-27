@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-enum { DONE = WM_APP + 1, TABGET = 0x130B, TBSETPOS = WM_USER + 5, TBPOS = WM_USER, TIMER_WATCH = 12 };
+enum { DONE = WM_APP + 1, TABGET = 0x130B, TBSETPOS = WM_USER + 5, TBPOS = WM_USER, TIMER_WATCH = 11, TIMER_WAKE_RETRY = 12, TIMER_HOTPLUG_RETRY = 13 };
 enum Action { SCAN, OPEN_DEVICE, APPLY_CONFIG, MAPPING };
 
 static void formatWide(wchar_t *out, size_t count, const wchar_t *fmt, ...) {
@@ -21,6 +21,41 @@ static void loadProc(void *dst, size_t size, HMODULE mod, const char *name) {
     FARPROC proc = mod ? GetProcAddress(mod, name) : NULL;
     if (size == sizeof(proc)) memcpy(dst, &proc, sizeof(proc));
     else memset(dst, 0, size);
+}
+
+static int commandLineHas(const wchar_t *flag) {
+    const wchar_t *start = GetCommandLineW(), *cl = start;
+    size_t n = wcslen(flag);
+    while (cl && *cl) {
+        int leadOk = (cl == start || cl[-1] == L' ' || cl[-1] == L'\t' || cl[-1] == L'\"');
+        if (leadOk && wcsncmp(cl, flag, n) == 0 && (cl[n] == 0 || cl[n] == L' ' || cl[n] == L'\t' || cl[n] == L'\"')) return 1;
+        ++cl;
+    }
+    return 0;
+}
+
+/* --safemode: read-only diagnostics self-rescue. Never writes to the device. */
+static int safeModeDiagnostics(void) {
+    int i, count;
+    if (!commandLineHas(L"--safemode")) return 0;
+    printf("ViperConfig safemode: read-only diagnostics (no device writes)\n");
+    count = discover();
+    printf("Devices discovered: %d\n", count);
+    for (i = 0; i < count; i++) {
+        unsigned char fw[80] = {0};
+        int bound = bindDevice(i);
+        printf("[%d] pid=0x%02X bound=%d path=%ls\n", i, discoveredPid(i), bound, devicePaths[i]);
+        if (bound) {
+            if (mouseVersion(fw))
+                printf("    fw=%u.%u.%02u\n", fw[0], fw[1], fw[79] ? fw[2] : 0);
+            else
+                printf("    fw=read failed (device may be asleep)\n");
+        }
+    }
+    disconnectDevice();
+    printf("safemode complete. Start without --safemode for the GUI.\n");
+    fflush(stdout);
+    return 1;
 }
 
 static int keyToId(int k) {
@@ -72,8 +107,8 @@ static const int rateAll[] = {125, 250, 500, 1000, 2000, 4000, 8000};
 static HWND root;
 static Snapshot state;
 static Job job;
-static wchar_t selectedPath[512];
-static int busy, online, zh, page, rendering, offline, closing, changePending, dialogOpen;
+static wchar_t selectedPath[512], synapseConflictProc[80];
+static int busy, online, zh, page, rendering, offline, closing, changePending, dialogOpen, synapseConflictTier;
 static LONG activeGen;
 static volatile LONG doneGen;
 static int ratePersistPending, ratePersistTarget;
@@ -91,7 +126,15 @@ static int currentActiveStage(const Snapshot *s) {
 }
 
 static const wchar_t *tr(const wchar_t *en, const wchar_t *cn) { return zh ? cn : en; }
-static void status(const wchar_t *s) { SetWindowTextW(ui(105), s); }
+static void status(const wchar_t *s) {
+    if (synapseConflictTier >= 2 && synapseConflictProc[0] && s) {
+        wchar_t prefixed[320];
+        formatArray(prefixed, tr(L"[Synapse: %ls] %ls", L"[雷云冲突: %ls] %ls"), synapseConflictProc, s);
+        SetWindowTextW(ui(105), prefixed);
+        return;
+    }
+    SetWindowTextW(ui(105), s);
+}
 static int choice(int id) { return (int)SendMessageW(ui(id), CB_GETCURSEL, 0, 0); }
 static void choose(int id, int i) { SendMessageW(ui(id), CB_SETCURSEL, i, 0); }
 static void item(int id, const wchar_t *s) { SendMessageW(ui(id), CB_ADDSTRING, 0, (LPARAM)s); }
@@ -170,7 +213,7 @@ static int applySingleKey(int k) {
     int current;
     if (k == 10) {
         int mode;
-        if (!readSetting(1, &mode) || mode != job.before.value[1]) return 0;
+        if (!job.before.valid[1] || !readSetting(1, &mode) || mode != job.before.value[1]) return 0;
         if (job.before.valid[k] && (!readSetting(k, &current) || current != job.before.value[k])) return 0;
     } else if (!readSetting(k, &current)) {
         return 0;
@@ -207,7 +250,7 @@ static DWORD WINAPI perform(void *arg) {
         disconnectDevice(); job.selected = -1;
         if (job.action == SCAN) job.count = discover();
         for (i = 0; i < job.count; i++) {
-            if (job.wanted[0] && wcscmp(devicePaths[i], job.wanted)) continue;
+            if (job.wanted[0] && _wcsicmp(devicePaths[i], job.wanted)) continue;
             if (!job.wanted[0] && job.count != 1) break;
             if (bindDevice(i)) { job.selected = i; break; }
             if (discoveredPid(i) == 0xc1) {
@@ -218,7 +261,7 @@ static DWORD WINAPI perform(void *arg) {
         if (job.selected >= 0) {
             readAll(&job.after);
             if (job.after.fwOK && job.needReadMapping &&
-                wcscmp(devicePaths[job.selected], job.draftPath) == 0) {
+                _wcsicmp(devicePaths[job.selected], job.draftPath) == 0) {
                 for (i = 0; i < 2; i++)
                     job.after.mapOK[i] = readMapping(i, job.after.ids[i], job.after.records[i]);
             }
@@ -456,7 +499,7 @@ static void render(void) {
     SendMessageW(ui(101), CB_RESETCONTENT, 0, 0);
     for (i = 0; i < deviceCount; i++) {
         item(101, deviceNames[i]);
-        if (!wcscmp(selectedPath, devicePaths[i])) selected = i;
+        if (!_wcsicmp(selectedPath, devicePaths[i])) selected = i;
     }
     if (!deviceCount) { item(101, tr(L"No device connected", L"未连接设备")); selected = 0; }
     choose(101, selected);

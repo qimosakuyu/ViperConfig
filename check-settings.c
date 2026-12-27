@@ -405,6 +405,16 @@ int main(void) {
         mockAuthBadChk = 1; CHECK(!readAuthFingerprint(&af) && af.verified == 0); mockAuthBadChk = 0;
         mockLodBadHdr = 1; CHECK(!readSetting(1, &v) && !readSetting(10, &v)); mockLodBadHdr = 0;
     }
+    /* R3_WIRED_POLLING_ROLLBACK: wired polling() writes & restores cleanly */
+    {
+        int savedPid = pid;
+        pid = 0x00C0;
+        rates[0] = 1; /* 1000 Hz */
+        CHECK(readSetting(0, &v) && v == 1000);
+        CHECK(writeSetting(0, 500) && rates[0] == 2);
+        CHECK(writeSetting(0, 1000) && rates[0] == 1);
+        pid = savedPid;
+    }
     printf("PASS %d offline checks; transport is a mock, no HID.\n", sent);
     return 0;
 }

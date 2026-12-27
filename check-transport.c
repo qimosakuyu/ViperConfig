@@ -75,6 +75,34 @@ static BOOLEAN WINAPI simulatedGet(HANDLE h, void *data, ULONG size) {
     return TRUE;
 }
 
+static DWORD mockFailErr = 0;
+static int mockClosedHandles = 0;
+static BOOL WINAPI mockCloseTransportHandle(HANDLE h) { (void)h; ++mockClosedHandles; return TRUE; }
+static int mockDead2Seen;
+static HANDLE mockOpenFeature(const wchar_t *path) {
+    if (!path) return INVALID_HANDLE_VALUE;
+    if (wcsstr(path, L"GOOD3")) return (HANDLE)(ULONG_PTR)0x303;
+    if (wcsstr(path, L"DEAD2")) {
+        /* Opens once for compatible(), then fails on rankNew probe (TOCTOU dead interface) */
+        return (++mockDead2Seen == 1) ? (HANDLE)(ULONG_PTR)0x202 : INVALID_HANDLE_VALUE;
+    }
+    return INVALID_HANDLE_VALUE;
+}
+static BOOLEAN WINAPI mockHidAttr(HANDLE h, ViperAttributes *a) {
+    (void)h; a->vendor = 0x1532; a->product = 0x00C1; return TRUE;
+}
+static BOOLEAN WINAPI mockHidPreparsed(HANDLE h, void **pp) { (void)h; *pp = (void *)1; return TRUE; }
+static BOOLEAN WINAPI mockHidFree(void *pp) { (void)pp; return TRUE; }
+static LONG WINAPI mockHidCaps(void *pp, ViperCaps *c) {
+    (void)pp; memset(c, 0, sizeof *c); c->featureLen = 91; return 0x00110000L;
+}
+static BOOLEAN WINAPI failSetWithErr(HANDLE h, PVOID buf, ULONG len) {
+    (void)h; (void)buf; (void)len;
+    ++packets;
+    SetLastError(mockFailErr);
+    return FALSE;
+}
+
 int main(void) {
     int i;
     BYTE out[80];
@@ -140,6 +168,28 @@ int main(void) {
     if (probeSensorHook() != 1 || packets != 1) return 18;
     packets = 0; reply = 17;
     if (probeSensorHook() != -1 || packets != 1) return 19;
+    /* P1-1: r[6] > 80 必须被 exchangeStatus 拒绝，不复制越界数据 */
+    {
+        BYTE a4[4] = {2, 13, 0x48, 0};
+        int st = 99;
+        packets = 0; reply = 17;
+        if (exchangeStatus(active, MOUSE_TX, 11, 0x86, a4, 4, out, &st) || st != -1 || packets != 1) return 25;
+    }
+    /* P1-2: active/activePid 失效句柄入口保护，不发送任何 HID 报文 */
+    {
+        BYTE a4[4] = {0};
+        HANDLE savedActive = active;
+        int savedPid = activePid;
+        active = INVALID_HANDLE_VALUE;
+        activePid = 0xc1;
+        packets = 0;
+        if (command(0, 0x81, a4, 2, out) || packets != 0) return 26;
+        active = savedActive;
+        activePid = 0;
+        packets = 0;
+        if (command(0, 0x81, a4, 2, out) || packets != 0) return 27;
+        activePid = savedPid;
+    }
     deviceCount = 2; discoveredPids[0] = 0xc1; discoveredPids[1] = 0xc0;
     if (discoveredPid(-1) || discoveredPid(2) || discoveredPid(0) != 0xc1 || discoveredPid(1) != 0xc0) return 2;
     puts("PASS 14 mock transport, TXID isolation & v1.15.09 BUSY checks; no device access.");
@@ -167,5 +217,59 @@ int main(void) {
         failGetOnPkt = 0;
     }
     puts("PASS 5 L3-seal regressions: 00:81 2B, 0B:94/02:8C/0B:93 reply guards & retry status reset.");
+    /* R3_IO_ERR_CLASSIFY + R4_HANDLE_CLOSE + R4_PROBE_BEFORE_BIND */
+    {
+        BOOLEAN (WINAPI *savedSet)(HANDLE, PVOID, ULONG) = api.set;
+        BOOL (WINAPI *savedClose)(HANDLE) = closeTransportHandle;
+        HANDLE savedActive = active;
+        int savedPid = activePid, st = 0;
+        BYTE req[1] = {0};
+        /* Probe before bindDevice sets active/activePid must succeed */
+        active = INVALID_HANDLE_VALUE; activePid = 0; packets = 0; reply = 11;
+        if (!mouseResponds((HANDLE)(ULONG_PTR)1)) return 24;
+        api.set = failSetWithErr;
+        closeTransportHandle = mockCloseTransportHandle;
+        activePid = 0x00C1; active = (HANDLE)(ULONG_PTR)1;
+        mockFailErr = ERROR_ACCESS_DENIED; mockClosedHandles = 0;
+        packets = 0; st = 0;
+        if (exchangeStatus(active, MOUSE_TX, 0, 0x81, req, 1, out, &st) || st != ST_ACCESS_DENIED || packets != 1 || active == INVALID_HANDLE_VALUE || mockClosedHandles != 0) return 25;
+        mockFailErr = ERROR_DEVICE_NOT_CONNECTED; mockClosedHandles = 0;
+        packets = 0; st = 0;
+        if (exchangeStatus(active, MOUSE_TX, 0, 0x81, req, 1, out, &st) || st != ST_DISCONNECTED || packets != 1 || active != INVALID_HANDLE_VALUE || activePid != 0 || mockClosedHandles != 1) return 26;
+        activePid = 0x00C1; active = (HANDLE)(ULONG_PTR)1;
+        mockFailErr = ERROR_INVALID_HANDLE; mockClosedHandles = 0;
+        packets = 0; st = 0;
+        if (exchangeStatus(active, MOUSE_TX, 0, 0x81, req, 1, out, &st) || st != ST_DISCONNECTED || packets != 1 || active != INVALID_HANDLE_VALUE || activePid != 0 || mockClosedHandles != 0) return 27;
+        api.set = savedSet; closeTransportHandle = savedClose; active = savedActive; activePid = savedPid;
+    }
+    puts("PASS R3_IO_ERR_CLASSIFY + R4_HANDLE_CLOSE + R4_PROBE_BEFORE_BIND.");
+    /* R5_ADDINTERFACE_PROBE_NEW: two consecutive dead paths must NOT block a 3rd good path */
+    {
+        HANDLE (*savedOpen)(const wchar_t *) = openFeatureFn;
+        BOOL (WINAPI *savedClose)(HANDLE) = closeTransportHandle;
+        HidAttrFn savedAttr = api.attributes;
+        HidPreparsedFn savedPp = api.preparsed;
+        HidFreeFn savedFree = api.freePreparsed;
+        HidCapsFn savedCaps = api.caps;
+        deviceCount = 1;
+        lstrcpynW(devicePaths[0], L"\\\\?\\HID#VID_1532&PID_00C1#INST99#DEAD1", 512);
+        lstrcpynW(discoveredIdentities[0], L"INST99", 80);
+        discoveredPids[0] = 0x00C1;
+        discoveredProbed[0] = -1;
+        openFeatureFn = mockOpenFeature;
+        closeTransportHandle = mockCloseTransportHandle;
+        api.attributes = mockHidAttr;
+        api.preparsed = mockHidPreparsed;
+        api.freePreparsed = mockHidFree;
+        api.caps = mockHidCaps;
+        mockDead2Seen = 0;
+        addInterface(L"\\\\?\\HID#VID_1532&PID_00C1#INST99#DEAD2");
+        if (discoveredProbed[0] != -1 || !wcsstr(devicePaths[0], L"DEAD1")) return 28;
+        addInterface(L"\\\\?\\HID#VID_1532&PID_00C1#INST99#GOOD3");
+        if (discoveredProbed[0] != 1 || !wcsstr(devicePaths[0], L"GOOD3")) return 29;
+        openFeatureFn = savedOpen; closeTransportHandle = savedClose;
+        api.attributes = savedAttr; api.preparsed = savedPp; api.freePreparsed = savedFree; api.caps = savedCaps;
+    }
+    puts("PASS R5_ADDINTERFACE_PROBE_NEW (dead1 -> dead2 -> good3).");
     return 0;
 }
