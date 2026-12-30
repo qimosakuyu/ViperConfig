@@ -1,5 +1,10 @@
 # ViperConfig · Razer Viper V3 Pro
 
+> [!WARNING]
+> **使用前必读 · 非官方 · 本批仅离线验证**　这是 Windows 配置工具，不是官方驱动。普通调参无需刷固件。误写可能导致按键失效、指针异常或设置丢失。
+> [完整风险和责任边界 / Read before use](DISCLAIMER.md) · [许可 / License](LICENSE) · [反馈 / Issues](https://github.com/qimosakuyu/ViperConfig/issues)
+> Unofficial Windows configuration tool. Settings may be lost or impair input. Offline checks only; no hardware validation.
+
 **v1.15.09-r5 · Windows x64** · [ViperConfig.exe](https://github.com/qimosakuyu/ViperConfig/releases/download/v1.15.09-r5/ViperConfig.exe) · [SHA256SUMS.txt](https://github.com/qimosakuyu/ViperConfig/releases/download/v1.15.09-r5/SHA256SUMS.txt) · [Release](https://github.com/qimosakuyu/ViperConfig/releases/tag/v1.15.09-r5)
 
 286,208 B · SHA-256: `e8bde7911231e3bdcc6888d6774fc74175e7005a985ce6688401c4c8b63873bc`
