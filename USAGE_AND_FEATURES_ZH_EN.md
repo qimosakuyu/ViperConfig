@@ -1,6 +1,6 @@
 # ViperConfig 毒蝰 V3 Pro 早期专属纯 C 驱动
 
-> **毒蝰 V3 Pro 专用版 / Viper V3 Pro specialist · LAB3 源码候选，非正式发行版** · [版本、校验与适用范围 / Verification](VERIFICATION.md)
+> **毒蝰 V3 Pro 专用版 / Viper V3 Pro specialist · v1.15.09-r5 正式版** · [版本、校验与适用范围 / Verification](VERIFICATION.md)
 
 > ViperConfig — Dedicated Pure-C Win32 Driver for Razer Viper V3 Pro
 
