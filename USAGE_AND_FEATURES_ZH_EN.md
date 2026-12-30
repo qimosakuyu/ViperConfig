@@ -1,4 +1,7 @@
 # ViperConfig 毒蝰 V3 Pro 早期专属纯 C 驱动
+
+> **毒蝰 V3 Pro 专用版 / Viper V3 Pro specialist · LAB3 源码候选，非正式发行版** · [版本、校验与适用范围 / Verification](VERIFICATION.md)
+
 > ViperConfig — Dedicated Pure-C Win32 Driver for Razer Viper V3 Pro
 
 ## 1. 仓库定位与硬件范围 / Overview & Hardware Scope
@@ -53,7 +56,7 @@
 ### 2.6 直线修正 / Angle Snapping
 
 - **开了有什么用（ON）**: 开启直线修正：传感器内部算法会把接近水平或垂直的轻微手抖拉直，画直线、拉横向爆头线更稳。
-- **关了有什么用（OFF）**: 关闭直线修正（FPS 推荐）：100% 输出真实手部微调轨迹，斜向微调和精细跟枪完全不被算法干预。
+- **关了有什么用（OFF）**: 关闭直线修正（FPS 推荐）：不主动添加该项直线修正，斜向微调和精细跟枪完全不被算法干预。
 - **专业术语说明**: 使能光学传感器内部直线预测滤波器（PAW3950 寄存器 0:0x56 写入 0x0D，关闭为 0x00），对低幅值正交轴分量施加抑制阈值以拟合水平/垂直直线。
 - **大白话说明**: 开了以后系统会帮你把歪一点的横线/竖线强行掰直，适合绘图或只拉纯水平线；但打 FPS 精细跟枪和斜着拉枪时会感觉被吸附发黏，竞技玩家默认关掉。
 - **English Guide**: **ON:** Enables on-sensor straight-line prediction (PAW3950 reg 0:0x56 = 0x0D) to smooth out minor vertical/horizontal wobble. **OFF (Recommended for FPS):** Raw unmodified 1:1 tracking with zero line magnetism.
@@ -85,23 +88,15 @@
 ### 2.11 本地配置档与离线自检 / Local Profiles & Offline Diagnostics
 
 - **开了有什么用（ON）**: 使用多套配置档与 --selftest：不同游戏一键切换整套参数，并可随时导出诊断日志排查通信问题。
-- **关了有什么用（OFF）**: 单配置即开即用：改完直接关闭软件，零后台常驻进程、零内存占用。
+- **关了有什么用（OFF）**: 单配置即开即用：改完直接关闭软件，退出后无需保持程序窗口打开。
 - **专业术语说明**: 纯 Win32 C 单文件架构（约 237KB，无 .NET/Electron/常驻服务），支持本地配置持久化与无硬件离线自检（--selftest --zh / --en）。
-- **大白话说明**: 整个驱动就是一个两百多 KB 的小单文件，不装雷云、不开后台服务、不占内存。调完直接关掉就行，也能存几套方案给不同游戏切着用。
+- **大白话说明**: 整个驱动就是一个两百多 KB 的小单文件，日常设置不要求雷云常驻。调完直接关掉就行，也能存几套方案给不同游戏切着用。
 - **English Guide**: **Zero-Bloat Standalone EXE (~237 KB):** Pure Win32 C with no background daemon, no telemetry, multi-profile save/load, and built-in offline diagnostics (--selftest).
 
-## 3. 使用说明与安全回滚 / Usage & Safe Rollback Guide
+## 3. 文件核对与使用边界 / Verification and limits
 
-### 中文使用步骤
-1. 从本仓库 GitHub Releases 下载最新可执行文件，先核对 SHA-256 校验值。
-2. 退出雷云（Razer Synapse）及相关后台服务，避免双驱动争抢 HID 句柄。
-3. 双击运行轻量驱动；基础参数（DPI、回报率、LOD、角度校准等）在原厂固件上直接可用；底层实时 SPI 寄存器项需先刷入配套 v1.15.09 livehook 固件（如需硬件帧同步请使用统一版 RazerConfig）。
-4. 调完参数后可直接关闭窗口，驱动零后台常驻；如需离线自检，可在终端执行 `--selftest --zh` 或 `--selftest --en`。
+日常调参优先使用 [RazerConfig](https://github.com/qimosakuyu/RazerConfig)，先确认设备型号与连接方式。普通设置不要求更新固件。
 
-### English Quick Start
-1. Download the latest executable from GitHub Releases and verify its SHA-256 checksum.
-2. Exit Razer Synapse and background helper services to prevent HID handle contention.
-3. Launch the standalone executable. Standard settings (DPI, polling rate, LOD, rotation) work on stock firmware; volatile live SPI tuning requires the paired v1.15.09 livehook firmware (use RazerConfig for hardware Frame Sync).
-4. Close the window after applying settings—zero background processes remain. Run `--selftest --en` in a terminal for offline verification.
+本轮未做真机刷写、断电恢复或回滚验收。请勿运行实验更新器。鼠标本体和接收器不是同一目标；不要凭左右位置选择。遇到型号、文件用途或校验值不符，请停止并保留记录。进度到 100% 不是退出指令；以明确完成提示为准，状态不明时不要强关、断电或反复重试。回滚文件不能保证救回失联设备。
 
-> **验证说明 / Verification Notice**: 所有构建、反汇编/模拟测试及校验均在离线环境完成；未标注实机验证的版本默认 `physical_confirmation: false`，刷机前请务必保留对应官方回滚包。 / All builds, emulation tests, and checksum audits are performed offline; unless explicitly stated otherwise, `physical_confirmation: false`—always keep the stock rollback package on hand.
+For everyday settings use RazerConfig. No physical flashing or recovery was verified in this review. Do not run experimental updaters. Identify the actual target, not a tab position. A matching digest confirms file identity only. A progress percentage is not permission to exit; wait for an explicit completion message. Do not force-close, disconnect, or retry on ambiguous status. Rollback is not guaranteed recovery.
