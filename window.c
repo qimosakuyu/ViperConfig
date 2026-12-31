@@ -678,8 +678,8 @@ static void done(void) {
                 formatArray(msg, tr(L"%d confirmed. Final readback differed; unconfirmed edits kept.",
                                     L"已确认 %d 项。最终读回存在差异，未确认编辑已保留。"), job.applied);
             else
-                formatArray(msg, tr(L"%d confirmed. Stopped at first failure; unapplied edits kept.",
-                                    L"已确认 %d 项。遇到首个失败后已停止，未完成编辑已保留。"), job.applied);
+                formatArray(msg, tr(L"%d confirmed. Stopped at first failure; the failed write may already have changed device state. Refresh device state before deciding whether to apply again; unapplied edits kept.",
+                                    L"已确认 %d 项。遇到首个失败后已停止；失败写入可能已经改变设备状态。请先刷新设备状态，再决定是否重新应用；未完成编辑已保留。"), job.applied);
         }
         status(msg);
     } else {
