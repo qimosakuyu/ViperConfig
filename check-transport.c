@@ -148,6 +148,16 @@ int main(void) {
             return 1;
         }
     }
+    /* R4 P1: BUSY retry is protocol-exempt only for the explicitly supported wireless PID. */
+    {
+        BYTE a[4] = {1, 13, 0x48, 0xfc};
+        activePid = 0x00C0; packets = 0; reply = 9;
+        if (command(11, 0x86, a, 4, out) || packets != 1) {
+            printf("FAIL: wired 00C0 must not retry SPI BUSY (pkts=%d)\\n", packets);
+            return 28;
+        }
+        activePid = 0x00C1; packets = 0; reply = 9;
+    }
     /* Verify write retry on v1.15.09 transient BUSY */
     {
         BYTE a[4] = {1, 13, 0x48, 0xfc};
