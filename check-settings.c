@@ -12,6 +12,7 @@ static int badReg = -1, badRead = 0, dropSpiWriteAck = 0, writes = 0, badCmd = -
 static B mapped[7]; static int mappedId = -1, mappedLayer = -1, shared = 88;
 static int profiles[2][3], angleOn[2], pct = 13, seconds = 300, rates[2] = {8, 8}, failPersistRate = 0, failCurveStart = -1, mockCurveBadCount = 0;
 static int failRestoreCurve = 0, mismatchRestoreCurve = 0, dropEnterCustomAck = 0, mockAuthBadChk = 0, mockLodBadHdr = 0, allowMockInvalidStage = 0;
+static int dropStageAck = 0, dropActiveStageAck = 0;
 static int rxLed = 1, rxConn = 1, rxSlots = 3, charging = 1, sent = 0;
 static B rxSlotVer[8] = {1, 15, 9, 0, 1, 14, 0, 0};
 #define CHECK(x) do { ++sent; if (!(x)) { printf("FAIL line %d: %s\n", __LINE__, #x); exit(2); } } while (0)
@@ -58,11 +59,11 @@ int command(int cls, int cmd, B *a, int n, B out[80]) {
     }
     if (cls == 4 && n == 1) {
         if (cmd == 0x80) { out[0] = activeStage; return 1; }
-        if (cmd == 0x00) { if (!allowMockInvalidStage && (a[0] < 1 || a[0] > stages[2])) return 0; ++writes; activeStage = a[0]; return 1; }
+        if (cmd == 0x00) { if (!allowMockInvalidStage && (a[0] < 1 || a[0] > stages[2])) return 0; ++writes; activeStage = a[0]; if (dropActiveStageAck) { dropActiveStageAck = 0; return 0; } return 1; }
     }
     if (cls == 4 && n == 80) {
         if (a[0] != 1) return 0;
-        if (cmd == 6) { ++writes; memcpy(stages, a, 38); }
+        if (cmd == 6) { ++writes; memcpy(stages, a, 38); if (dropStageAck) { dropStageAck = 0; return 0; } }
         else if (cmd != 0x86) return 0;
         memcpy(out, stages, 38);
         return 1;
@@ -294,6 +295,7 @@ int main(void) {
     activeStage = 2; stages[1] = 5;
     CHECK(readActiveStage(&v) && v == 2 && readStages(prev) && prev[1] == 5);
     CHECK(writeActiveStage(3) && activeStage == 3 && stages[1] == 5 && readActiveStage(&v) && v == 3);
+    dropActiveStageAck = 1; CHECK(writeActiveStage(4) && activeStage == 4); CHECK(writeActiveStage(3));
     CHECK(!writeActiveStage(6));
     /* P1-09: writeActiveStage must refuse blind write if baseline read fails */
     badCmd = 0x80; w = writes; CHECK(!writeActiveStage(2) && writes == w); badCmd = -1;
@@ -306,6 +308,7 @@ int main(void) {
         CHECK(!writeStages(stages, badTbl));
     }
 
+    CHECK(readStages(prev)); memcpy(d, prev, 38); d[1] = 3; dropStageAck = 1; CHECK(writeStages(prev, d) && stages[1] == 3);
     CHECK(readStages(prev)); memcpy(d, prev, 38); d[1] = 2; CHECK(writeStages(prev, d) && stages[1] == 2); CHECK(!writeStages(prev, d));
     CHECK(readStages(prev)); memcpy(d, prev, 38); ++d[8]; CHECK(!writeStages(prev, d)); d[8]--; d[1] = 6; CHECK(!writeStages(prev, d));
     memcpy(d, prev, 38); d[1] = d[2] = 1;
