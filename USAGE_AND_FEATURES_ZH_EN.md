@@ -17,11 +17,11 @@
 
 ### 2.1 回报率 / Polling Rate (125Hz - 8000Hz)
 
-- **开了有什么用（ON）**: 提高回报率（如 2000Hz / 4000Hz / 8000Hz）：鼠标向电脑汇报坐标的间隔缩短（8000Hz 为 0.125ms 一次），高刷显示器下准星拖影与输入抖动更小。
-- **关了有什么用（OFF）**: 降低回报率（如 1000Hz / 500Hz）：USB 中断占用与 CPU 唤醒频率大幅下降，无线鼠标续航显著变长，老游戏或弱 CPU 不易掉帧。
+- **开了有什么用（ON）**: 源码提供 125–8000Hz 回报率设置入口；8000Hz 对应名义 0.125ms 报告周期，但主机实际接收率、游戏帧时间与输入抖动变化未完成端到端实测。
+- **关了有什么用（OFF）**: 较低回报率在理论上减少报告频次；CPU 占用、无线续航与游戏帧时间的实际变化取决于主机、接收器和游戏，尚未测量。
 - **专业术语说明**: 控制 USB HID 中断端点或 2.4GHz 接收器的轮询周期（1000Hz=1.0ms，4000Hz=0.25ms，8000Hz=0.125ms）。高轮询率可压缩采样与帧提交之间的相位量化误差，但对主机 USB 控制器中断调度和无线射频发射占空比要求更高。
-- **大白话说明**: 数字越高，鼠标往电脑传坐标越勤快，高刷屏甩枪更丝滑；但越费电、也更吃 CPU。无线日常 2000Hz/4000Hz 最均衡，1000Hz 最省电稳妥，8000Hz 适合高配高刷硬核 FPS。
-- **English Guide**: **Higher (2000Hz–8000Hz):** Shortens USB/RF report intervals down to 0.125ms for lower input jitter on high-refresh monitors, at the cost of higher CPU interrupt load and faster wireless battery drain. **Lower (500Hz–1000Hz):** Maximizes battery life and game compatibility with minimal CPU overhead.
+- **大白话说明**: 数字越高代表名义报告频次越高；主机接收率、CPU 开销、无线功耗和实际轨迹效果未完成端到端测量，不提供 2000/4000/8000Hz 档位推荐。
+- **English Guide**: Higher settings request shorter nominal report intervals (up to 0.125ms at 8000Hz). Host delivery, input jitter, CPU load, battery impact, and game compatibility are **NOT VERIFIED**.
 
 ### 2.2 DPI / CPI 档位与独立 X/Y 轴 / DPI Stages & Independent X/Y
 
@@ -58,8 +58,8 @@
 ### 2.6 直线修正 / Angle Snapping
 
 - **开了有什么用（ON）**: 开启直线修正：该配置旨在启用传感器直线修正；实际滤波强度、轨迹变化和绘图/游戏效果未实测。
-- **关了有什么用（OFF）**: 关闭直线修正（FPS 推荐）：不主动添加该项直线修正，斜向微调和精细跟枪完全不被算法干预。
-- **专业术语说明**: 使能光学传感器内部直线预测滤波器（PAW3950 寄存器 0:0x56 写入 0x0D，关闭为 0x00），对低幅值正交轴分量施加抑制阈值以拟合水平/垂直直线。
+- **关了有什么用（OFF）**: 源码选择关闭直线修正候选；是否仍存在其他传感器/固件滤波，以及轨迹变化均未测量，不作 FPS 推荐。
+- **专业术语说明**: 源码映射 PAW3950 `00:56` 的 `0x0D/0x00` 候选值；内部滤波算法、阈值与实际轨迹变化未通过硬件验证。
 - **大白话说明**: 该选项可能影响接近水平或垂直方向的轨迹；是否改善绘图、是否让 FPS 微调产生吸附感，取决于实体设备与使用者，尚未测量。
 - **English Guide**: **ON:** Requests on-sensor straight-line correction (PAW3950 reg 0:0x56 = 0x0D); actual filtering and tracking effects are unverified. **OFF:** Selects the uncorrected setting; no competitive-performance claim is made.
 
@@ -81,10 +81,10 @@
 
 ### 2.10 无线休眠与低电量模式 / Wireless Sleep & Low-Power Threshold
 
-- **开了有什么用（ON）**: 设置较短休眠时间与合理低电量阈值：离开电脑时自动省电，电量告急时提醒充电。
+- **开了有什么用（ON）**: 源码提供休眠超时与低电量阈值设置入口；设备端是否采用这些阈值、实际休眠/提醒行为及功耗变化均未验证。
 - **关了有什么用（OFF）**: 拉长休眠时间或调整低电量阈值；实际休眠和低电量策略由设备固件决定，当前未验证其性能或续航效果。
 - **专业术语说明**: 配置无线鼠标 MCU 进入深度休眠的空闲超时（秒，0–65535 s）以及触发低电量节电模式的电池百分比阈值。
-- **大白话说明**: 管鼠标闲着多久开始睡觉、剩多少电开始省电。打排位怕切出去回个消息鼠标睡着，就把休眠时间拉长点。
+- **大白话说明**: 这些字段旨在配置空闲超时和低电量阈值；是否由当前型号固件采用、是否改变睡眠或续航均未验证。
 - **English Guide**: **Configured:** Adjusts idle timeout and low-battery thresholds; actual sleep and power behavior are device-firmware dependent and unverified.
 
 ### 2.11 本地配置档与离线自检 / Local Profiles & Offline Diagnostics
