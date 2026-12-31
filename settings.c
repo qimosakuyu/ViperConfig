@@ -51,7 +51,8 @@ int writeStages(Byte previous[38], Byte desired[38])
     size = 3 + 7 * desired[2];
     if (!memcmp(fresh, desired, size)) return 1;
     memcpy(req, desired, size);
-    if (!command(4, 6, req, 80, out)) return 0;
+    /* A lost SET acknowledgement is ambiguous: resolve it with a fresh table read. */
+    (void)command(4, 6, req, 80, out);
     for (i = 0; i < 3; ++i) {
         if (readStages(fresh) && !memcmp(fresh, desired, size)) return 1;
     }
@@ -75,7 +76,8 @@ int writeActiveStage(int stage)
     if (!readActiveStage(&cur)) return 0;
     if (cur == stage) return 1;
     a[0] = (Byte)stage;
-    if (!command(4, 0x00, a, 1, out)) return 0;
+    /* Resolve a lost SET acknowledgement by reading the active stage back. */
+    (void)command(4, 0x00, a, 1, out);
     return readActiveStage(&cur) && cur == stage;
 }
 
