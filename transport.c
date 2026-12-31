@@ -301,7 +301,7 @@ static int exchangeStatus(HANDLE h, int txid, int cls, int cmd, const BYTE *args
             if (!api.get(h, r, REPORT_BYTES)) { if (replyStatus) *replyStatus = classifyIoError(h); return 0; }
             matched = matches(r, t);
             if (matched && replyStatus) *replyStatus = r[1];
-            if (matched && cls == 0x0b && cmd == 0x86 &&
+            if (matched && activePid == 0x00C1 && cls == 0x0b && cmd == 0x86 &&
                 r[1] == 3 && r[6] >= 4 && r[6] <= ARG_BYTES && r[9] == 0xbb) {
                 /* v1.15.09 explicit SPI BUSY: lock was not acquired, safe to retry this attempt. */
                 if (replyStatus) *replyStatus = 1;
