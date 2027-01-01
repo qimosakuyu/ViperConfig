@@ -1,8 +1,8 @@
 # ViperConfig · 毒蝰 V3 Pro 专用版 / Viper V3 Pro specialist
 
-**v1.15.09-r5 · Windows x64** · [ViperConfig.exe](https://github.com/qimosakuyu/ViperConfig/releases/download/v1.15.09-r5/ViperConfig.exe) · [SHA256SUMS.txt](https://github.com/qimosakuyu/ViperConfig/releases/download/v1.15.09-r5/SHA256SUMS.txt) · [Release](https://github.com/qimosakuyu/ViperConfig/releases/tag/v1.15.09-r5)
+**v1.15.09-r6 · Windows x64** · [ViperConfig.exe](https://github.com/qimosakuyu/ViperConfig/releases/download/v1.15.09-r6/ViperConfig.exe) · [SHA256SUMS.txt](https://github.com/qimosakuyu/ViperConfig/releases/download/v1.15.09-r6/SHA256SUMS.txt) · [Release](https://github.com/qimosakuyu/ViperConfig/releases/tag/v1.15.09-r6)
 
-286,208 B · SHA-256: `e8bde7911231e3bdcc6888d6774fc74175e7005a985ce6688401c4c8b63873bc`
+295,424 B · SHA-256: `854daf002e82890cbc6e74cfd81b7cb092aa621f7c9f1bc86f2756da7668c682`
 
 PowerShell：`Get-FileHash .\ViperConfig.exe -Algorithm SHA256`，核对一致后再运行。仅离线验证，未做真机验收。 / Offline tests only; not hardware tested.
 
@@ -17,6 +17,7 @@ PowerShell：`Get-FileHash .\ViperConfig.exe -Algorithm SHA256`，核对一致�
 
 - [v1.15.09-r4](https://github.com/qimosakuyu/ViperConfig/releases/tag/v1.15.09-r4) · ViperConfig.exe · `sha256:772ab24461cdeac41f5b78cf4245265dc2775d04c2f2706d2e24a3de8cac9182`
 - [v1.15.09-r5-rc2](https://github.com/qimosakuyu/ViperConfig/releases/tag/v1.15.09-r5-rc2) · ViperConfig.exe · `sha256:04fea0322e4712fcf04fb105dc179bccd7e0547989f57e8dfd54f7c212f98f11`
+- [v1.15.09-r5](https://github.com/qimosakuyu/ViperConfig/releases/tag/v1.15.09-r5) · ViperConfig.exe · `sha256:e8bde7911231e3bdcc6888d6774fc74175e7005a985ce6688401c4c8b63873bc`
 
 以上校验值只对应各自标签下的 EXE，不适用于本次正式版或本地重编文件。
 

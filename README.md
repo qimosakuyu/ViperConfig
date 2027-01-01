@@ -5,13 +5,13 @@
 > [完整风险和责任边界 / Read before use](DISCLAIMER.md) · [许可 / License](LICENSE) · [反馈 / Issues](https://github.com/qimosakuyu/ViperConfig/issues)
 > Unofficial Windows configuration tool. Settings may be lost or impair input. Offline checks only; no hardware validation.
 
-**v1.15.09-r5 · Windows x64** · [ViperConfig.exe](https://github.com/qimosakuyu/ViperConfig/releases/download/v1.15.09-r5/ViperConfig.exe) · [SHA256SUMS.txt](https://github.com/qimosakuyu/ViperConfig/releases/download/v1.15.09-r5/SHA256SUMS.txt) · [Release](https://github.com/qimosakuyu/ViperConfig/releases/tag/v1.15.09-r5)
+**v1.15.09-r6 · Windows x64** · [ViperConfig.exe](https://github.com/qimosakuyu/ViperConfig/releases/download/v1.15.09-r6/ViperConfig.exe) · [SHA256SUMS.txt](https://github.com/qimosakuyu/ViperConfig/releases/download/v1.15.09-r6/SHA256SUMS.txt) · [Release](https://github.com/qimosakuyu/ViperConfig/releases/tag/v1.15.09-r6)
 
-286,208 B · SHA-256: `e8bde7911231e3bdcc6888d6774fc74175e7005a985ce6688401c4c8b63873bc`
+295,424 B · SHA-256: `854daf002e82890cbc6e74cfd81b7cb092aa621f7c9f1bc86f2756da7668c682`
 
 PowerShell：`Get-FileHash .\ViperConfig.exe -Algorithm SHA256`，核对一致后再运行。仅离线验证，未做真机验收。 / Offline tests only; not hardware tested.
 
-> **毒蝰 V3 Pro 专用版 / V3 Pro specialist · v1.15.09-r5 正式版** · [版本、校验与适用范围 / Verification](VERIFICATION.md)
+> **毒蝰 V3 Pro 专用版 / V3 Pro specialist · v1.15.09-r6 正式版** · [版本、校验与适用范围 / Verification](VERIFICATION.md)
 
 | 工具 / Tool | 适用范围 / Scope |
 |---|---|
@@ -31,6 +31,7 @@ Windows x64。同一时间只运行一套。普通调参不用刷固件；DPI、
 |---|---|---|---|
 | [v1.15.09-r4](https://github.com/qimosakuyu/ViperConfig/releases/tag/v1.15.09-r4) | `ViperConfig.exe` · 150,016 B | `772ab24461cdeac41f5b78cf4245265dc2775d04c2f2706d2e24a3de8cac9182` | 有 / Yes |
 | [v1.15.09-r5-rc2](https://github.com/qimosakuyu/ViperConfig/releases/tag/v1.15.09-r5-rc2) | `ViperConfig.exe` · 251,392 B | `04fea0322e4712fcf04fb105dc179bccd7e0547989f57e8dfd54f7c212f98f11` | 有 / Yes |
+| [v1.15.09-r5](https://github.com/qimosakuyu/ViperConfig/releases/tag/v1.15.09-r5) | `ViperConfig.exe` · 286,208 B | `e8bde7911231e3bdcc6888d6774fc74175e7005a985ce6688401c4c8b63873bc` | 有 / Yes |
 
 - **v1.15.09-r4**：历史发行说明：141 项设置检查，14 + 2 项传输与握手检查，本轮未重跑旧标签。
 - **v1.15.09-r5-rc2**：公开预发：154 项设置检查，14 + 2 项传输与握手检查及 L3/R3–R5 回归；[CI Gate #52047220316](https://github.com/qimosakuyu/ViperConfig/actions/runs/52047220316)。
