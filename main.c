@@ -6,7 +6,7 @@
 #include <stdlib.h>
 
 enum { DONE = WM_APP + 1, TABGET = 0x130B, TBSETPOS = WM_USER + 5, TBPOS = WM_USER, TIMER_WATCH = 11, TIMER_WAKE_RETRY = 12, TIMER_HOTPLUG_RETRY = 13 };
-enum Action { SCAN, OPEN_DEVICE, APPLY_CONFIG, MAPPING };
+enum Action { SCAN, OPEN_DEVICE, APPLY_CONFIG, MAPPING, WL_TOGGLE, WL_RESET, WL_REFRESH };
 
 static void formatWide(wchar_t *out, size_t count, const wchar_t *fmt, ...) {
     va_list args;
@@ -79,10 +79,11 @@ static int presetLimitForKey(int k) {
 
 typedef struct {
     int value[KEYS], valid[KEYS], stagesOK, mapOK[2], pid, fwOK, battery, rxOK, charge, rxConn;
-    int rxSlots, rxSlotVerOK;
+    int rxSlots, rxSlotVerOK, usbSpeed;
     int activeStage, activeStageOK, rateStored, rateStoredOK;
     int hook;
     AuthFingerprintInfo auth;
+    WiredLateReadInfo wl;
     int threshOK[4], thresh[4], customCurveOK;
     float customCurve[CURVE_POINTS];
     unsigned char table[38], ids[2][8], records[2][8][7], fw[80], rx[80], rxSlotVer[8];
@@ -91,7 +92,7 @@ typedef struct {
 typedef struct {
     enum Action action;
     LONG gen;
-    int count, selected, applied, failed, stale, copyMap, layer, targetRow, sourceRow;
+    int count, selected, applied, failed, stale, copyMap, layer, targetRow, sourceRow, wlEnable;
     int changed[KEYS], desired[KEYS], wantTarget[KEYS], hasTarget[KEYS], succeeded[KEYS];
     int stagesChanged, activeOnly, stagesSucceeded, mapSucceeded, modeChanged, needReadMapping;
     int threshChanged[4], desiredThresh[4], threshSucceeded[4];
@@ -178,10 +179,28 @@ static void readReceiverInfo(Snapshot *s) {
     s->rxSlotVerOK = readReceiverSlotVersions(s->rxSlotVer);
 }
 
+static int isUsbSpeedDegraded(const Snapshot *s) {
+    return s && s->pid == 0xc1 &&
+           (s->usbSpeed == USB_SPEED_LOW || s->usbSpeed == USB_SPEED_FULL);
+}
+
+static const wchar_t *usbSpeedTag(const Snapshot *s) {
+    if (!s || s->usbSpeed < 0) return NULL;
+    if (s->usbSpeed == USB_SPEED_LOW)
+        return s->pid == 0xc1 ? tr(L"USB 1.1 Low-Speed (1K cap)", L"USB 1.1 低速 (限1K)")
+                              : tr(L"USB 1.1 Low-Speed", L"USB 1.1 低速");
+    if (s->usbSpeed == USB_SPEED_FULL)
+        return s->pid == 0xc1 ? tr(L"USB 1.1 Full-Speed (1K cap)", L"USB 1.1 全速 (限1K)")
+                              : tr(L"USB 1.1 Full-Speed", L"USB 1.1 全速");
+    if (s->usbSpeed == USB_SPEED_HIGH) return tr(L"USB 2.0 High-Speed", L"USB 2.0 高速");
+    if (s->usbSpeed == USB_SPEED_SUPER) return tr(L"USB 3.0 SuperSpeed", L"USB 3.0 超高速");
+    return NULL;
+}
+
 static void readAll(Snapshot *s) {
     memset(s, 0, sizeof *s);
     s->pid = connectedPid();
-    s->battery = -1; s->charge = -1; s->rxConn = -1; s->rxSlots = -1;
+    s->battery = -1; s->charge = -1; s->rxConn = -1; s->rxSlots = -1; s->usbSpeed = connectedUsbSpeed();
     s->fwOK = mouseVersion(s->fw);
     if (!s->fwOK) {
         if (s->pid == 0xc1) readReceiverInfo(s);
@@ -200,6 +219,7 @@ static void readAll(Snapshot *s) {
     if (s->stagesOK) s->activeStageOK = readActiveStage(&s->activeStage);
     s->hook = probeSensorHook();
     if (s->hook == 1) readAuthFingerprint(&s->auth);
+    readWiredLateRead(&s->wl);
     readAvailableSettings(s, readSetting);
     {
         int m;
@@ -272,7 +292,7 @@ static DWORD WINAPI perform(void *arg) {
     } else if (job.action == MAPPING) {
         job.after = job.before;
         for (i = 0; i < 2; i++) job.after.mapOK[i] = readMapping(i, job.after.ids[i], job.after.records[i]);
-    } else {
+    } else if (job.action == APPLY_CONFIG) {
         job.modeChanged = 0;
         /* Phase 1: DPI stages & native settings (which may reload sensor mode tables). */
         if (job.stagesChanged) {
@@ -329,6 +349,20 @@ static DWORD WINAPI perform(void *arg) {
         readAll(&job.after);
         if (job.copyMap && job.after.fwOK)
             for (i = 0; i < 2; i++) job.after.mapOK[i] = readMapping(i, job.after.ids[i], job.after.records[i]);
+    } else if (job.action == WL_TOGGLE) {
+        job.after = job.before;
+        job.applied = writeWiredLateReadEnable(job.wlEnable, &job.after.wl);
+        job.failed = !job.applied;
+        if (!job.applied) readWiredLateRead(&job.after.wl);
+    } else if (job.action == WL_RESET) {
+        job.after = job.before;
+        job.applied = resetWiredLateReadTelemetry();
+        job.failed = !job.applied;
+        readWiredLateRead(&job.after.wl);
+    } else if (job.action == WL_REFRESH) {
+        job.after = job.before;
+        job.applied = readWiredLateRead(&job.after.wl);
+        job.failed = !job.applied;
     }
     InterlockedExchange(&doneGen, job.gen);
     PostMessageW(root, DONE, 0, (LPARAM)job.gen);
@@ -495,6 +529,60 @@ static void formatSubtleWatermark(wchar_t *out, size_t count, int chinese, int f
 static void setLodPairUI(int lift, int land);
 static void clearLodPairUI(void);
 
+static void renderWiredLateRead(void) {
+    wchar_t st[160], tel[384];
+    int en = (state.wl.flags & WL_FLAG_ENABLE) != 0;
+    int arm = (state.wl.flags & WL_FLAG_ARMED) != 0;
+    int lock = (state.wl.flags & WL_FLAG_LOCKED) != 0;
+    if (!ui(620)) return;
+    if (!online) {
+        SetWindowTextW(ui(620), tr(L"Status: No device connected", L"状态：未连接设备"));
+        SetWindowTextW(ui(621), tr(L"Enable Wired Late-Read", L"开启有线晚读"));
+        SetWindowTextW(ui(624), tr(
+            L"Connect the mouse via USB cable with R3.2/R3.3 wired late-read firmware.\r\n"
+            L"Default is OFF on power-up (opt-in via 0B:86 op=0x13).",
+            L"请用 USB 线直连已刷入 R3.2/R3.3 有线晚读固件的鼠标。\r\n"
+            L"上电默认关闭（通过 0B:86 op=0x13 按需开启，不影响无线模式）。"));
+        EnableWindow(ui(621), FALSE); EnableWindow(ui(622), FALSE); EnableWindow(ui(623), FALSE);
+        return;
+    }
+    if (!state.wl.supported) {
+        SetWindowTextW(ui(620), tr(L"Status: Firmware does not expose 0B:86 op=0x14", L"状态：当前固件不支持有线晚读（0B:86 op=0x14 无响应）"));
+        SetWindowTextW(ui(621), tr(L"Enable Wired Late-Read", L"开启有线晚读"));
+        SetWindowTextW(ui(624), tr(
+            L"Requires Viper V3 Pro R3.3+ wired late-read firmware on USB wired mode (PID 0x00C0).",
+            L"需要毒蝰 V3 Pro R3.3+ 有线晚读固件，且当前需处于有线直连模式（PID 0x00C0）。"));
+        EnableWindow(ui(621), FALSE); EnableWindow(ui(622), FALSE); EnableWindow(ui(623), TRUE);
+        return;
+    }
+    formatArray(st, tr(L"Status: %ls  |  ARM=%d  LOCK=%d  (flags=0x%02X)", L"状态：%ls  |  ARM=%d  LOCK=%d  (flags=0x%02X)"),
+        en ? tr(L"ON", L"已开启") : tr(L"OFF", L"已关闭"), arm, lock, (unsigned)state.wl.flags);
+    SetWindowTextW(ui(620), st);
+    SetWindowTextW(ui(621), en ? tr(L"Disable Wired Late-Read", L"关闭有线晚读") : tr(L"Enable Wired Late-Read", L"开启有线晚读"));
+    {
+        unsigned long total = (unsigned long)state.wl.hitCnt + (unsigned long)state.wl.missCnt;
+        double pct = total ? (100.0 * (double)state.wl.hitCnt / (double)total) : 0.0;
+        formatArray(tel, tr(
+            L"delay_us: %u us (range %u..%u us)\r\n"
+            L"last_load_rel_us: %u us   last_wait_us: %u us\r\n"
+            L"wait_us min/max: %u / %u us\r\n"
+            L"on-time hits: %u   misses: %u   rate: %.2f%%\r\n"
+            L"on_time_streak: %u",
+            L"当前晚读延迟 (delay_us)：%u us（范围 %u..%u us）\r\n"
+            L"最近装包相位 (load_rel)：%u us    最近等待 (wait)：%u us\r\n"
+            L"等待极值 (min/max)：%u / %u us\r\n"
+            L"准时命中 (hit)：%u    超时 (miss)：%u    准时率：%.2f%%\r\n"
+            L"当前连续准时 (streak)：%u"),
+            (unsigned)state.wl.delayUs, (unsigned)state.wl.minDelayUs, (unsigned)state.wl.maxDelayUs,
+            (unsigned)state.wl.lastLoadRelUs, (unsigned)state.wl.lastWaitUs,
+            (unsigned)state.wl.minWaitUs, (unsigned)state.wl.maxWaitUs,
+            (unsigned)state.wl.hitCnt, (unsigned)state.wl.missCnt, pct,
+            (unsigned)state.wl.onTimeStreak);
+    }
+    SetWindowTextW(ui(624), tel);
+    EnableWindow(ui(621), TRUE); EnableWindow(ui(622), TRUE); EnableWindow(ui(623), TRUE);
+}
+
 static void render(void) {
     wchar_t s[160]; int i, j, selected = -1, n = state.pid == 0xc1 ? 7 : 4;
     int curActive = currentActiveStage(&state);
@@ -519,6 +607,13 @@ static void render(void) {
             formatArray(s, L"%u.%u  •  %ls", state.fw[0], state.fw[1],
                         state.pid == 0xc1 ? tr(L"Wireless", L"无线") : tr(L"Wired", L"有线"));
     } else lstrcpyW(s, L"—");
+    if (online) {
+        const wchar_t *spdTag = usbSpeedTag(&state);
+        if (spdTag) {
+            int cur = lstrlenW(s), cap = (int)(sizeof(s) / sizeof(s[0]));
+            if (cur < cap - 1) formatWide(s + cur, (size_t)(cap - cur), L"  •  %ls", spdTag);
+        }
+    }
     if (online && state.battery >= 0) {
         wchar_t detail[70];
         if (state.charge == 1)
@@ -612,6 +707,7 @@ static void render(void) {
         curveNodesFromTable(pendingCurve, pendingNodes);
     }
     maps();
+    renderWiredLateRead();
     EnableWindow(ui(512), online); EnableWindow(ui(108), online); EnableWindow(ui(109), online);
     rendering = 0;
     syncCurveControlsForMode();

@@ -764,3 +764,68 @@ int readAuthFingerprint(AuthFingerprintInfo *info)
     info->author[10] = 0;
     return 1;
 }
+
+static unsigned short wlU16Le(const Byte *p)
+{
+    return (unsigned short)((unsigned short)p[0] | ((unsigned short)p[1] << 8));
+}
+
+static unsigned int wlU32Le(const Byte *p)
+{
+    return (unsigned int)p[0] | ((unsigned int)p[1] << 8) | ((unsigned int)p[2] << 16) | ((unsigned int)p[3] << 24);
+}
+
+static int parseWiredLateReadReply(const Byte *out, WiredLateReadInfo *info)
+{
+    if (!out || !info) return 0;
+    memset(info, 0, sizeof *info);
+    if (out[0] != 0xAA) return 0;
+    info->supported     = 1;
+    info->flags         = out[1];
+    info->delayUs       = wlU16Le(out + 2);
+    info->lastLoadRelUs = wlU16Le(out + 4);
+    info->lastWaitUs    = wlU16Le(out + 6);
+    info->minWaitUs     = wlU16Le(out + 8);
+    info->maxWaitUs     = wlU16Le(out + 10);
+    info->missCnt       = wlU16Le(out + 12);
+    info->hitCnt        = wlU32Le(out + 14);
+    info->onTimeStreak  = wlU16Le(out + 18);
+    info->minDelayUs    = wlU16Le(out + 20);
+    info->maxDelayUs    = wlU16Le(out + 22);
+    return 1;
+}
+
+int readWiredLateRead(WiredLateReadInfo *info)
+{
+    Byte a[24], out[80] = {0};
+    if (!info) return 0;
+    memset(info, 0, sizeof *info);
+    memset(a, 0, sizeof a);
+    a[0] = 0x14;
+    if (!command(11, 0x86, a, 24, out)) return 0;
+    return parseWiredLateReadReply(out, info);
+}
+
+int writeWiredLateReadEnable(int enable, WiredLateReadInfo *after)
+{
+    Byte a[24], out[80] = {0};
+    WiredLateReadInfo tmp;
+    memset(a, 0, sizeof a);
+    a[0] = 0x13;
+    a[1] = enable ? 1 : 0;
+    if (!command(11, 0x86, a, 24, out) || out[0] != 0xAA) return 0;
+    if (((out[1] & WL_FLAG_ENABLE) != 0) != (enable != 0)) return 0;
+    if (readWiredLateRead(&tmp)) {
+        if (after) *after = tmp;
+        return ((tmp.flags & WL_FLAG_ENABLE) != 0) == (enable != 0);
+    }
+    return 0;
+}
+
+int resetWiredLateReadTelemetry(void)
+{
+    Byte a[4], out[80] = {0};
+    memset(a, 0, sizeof a);
+    a[0] = 0x15;
+    return command(11, 0x86, a, 4, out) && out[0] == 0xAA;
+}

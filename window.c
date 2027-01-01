@@ -285,6 +285,7 @@ static void fakeDevice(void) {
     state.rxOK = 1; state.rx[0] = 1; state.rx[1] = 14; state.rx[2] = 0; state.rx[79] = 1;
     state.rxSlotVerOK = 1; state.rxSlotVer[0] = 1; state.rxSlotVer[1] = 15; state.rxSlotVer[2] = 9;
     state.pid = 0xc1; state.hook = 1; state.stagesOK = state.fwOK = online = 1;
+    state.usbSpeed = USB_SPEED_HIGH;
     state.activeStage = 2; state.activeStageOK = 1;
     state.rateStored = 1000; state.rateStoredOK = 1;
     state.table[0] = 1; state.table[1] = 2; state.table[2] = 5;
@@ -306,6 +307,9 @@ static void fakeDevice(void) {
 
 static const wchar_t *connectionStatus(int wirelessNoReply) {
     if (online) {
+        if (isUsbSpeedDegraded(&state))
+            return tr(L"USB 1.1 Full-Speed detected on 8K dongle (max 1000 Hz). Replug into a rear motherboard USB port.",
+                      L"8K 接收器当前处于 USB 1.1 降速模式（最高仅支持 1000 Hz），请改插主板背面原生 USB 口重插。");
         if (state.hook == 0)
             return tr(L"Stock-compatible mode. Native settings available; sensor extension unavailable.",
                       L"原厂兼容模式：原生设置可用，高级寄存器项已停用。");
@@ -649,6 +653,16 @@ static void done(void) {
         status(state.mapOK[0] && state.mapOK[1]
             ? tr(L"Both layers read.", L"两层映射已读回。")
             : tr(L"Layer read incomplete.", L"按键层读取不完整。"));
+    } else if (action == WL_TOGGLE || action == WL_RESET || action == WL_REFRESH) {
+        renderWiredLateRead();
+        if (action == WL_TOGGLE)
+            status(job.applied
+                ? (job.wlEnable ? tr(L"Wired late-read enabled.", L"已开启有线晚读。") : tr(L"Wired late-read disabled.", L"已关闭有线晚读。"))
+                : tr(L"Wired late-read toggle failed.", L"切换有线晚读失败。"));
+        else if (action == WL_RESET)
+            status(job.applied ? tr(L"Wired late-read counters reset.", L"有线晚读计数已重置。") : tr(L"Reset counters failed.", L"重置计数失败。"));
+        else
+            status(job.applied ? tr(L"Wired late-read telemetry refreshed.", L"有线晚读遥测已刷新。") : tr(L"Telemetry refresh failed.", L"刷新遥测失败。"));
     } else if (action == APPLY_CONFIG) {
         int rollbackWarn = lastPresetRollbackFailed() || lastLodRollbackFailed() || lastCurveRestoreFailed();
         int finalVerified = verifyFinalApplySnapshot(&job);
@@ -674,6 +688,9 @@ static void done(void) {
             else if (rollbackWarn)
                 formatArray(msg, tr(L"%d confirmed. Partial register rollback unconfirmed; refresh to verify.",
                                     L"已确认 %d 项。部分寄存器回滚未确认，请刷新核对。"), job.applied);
+            else if (job.changed[0] && !job.succeeded[0] && isUsbSpeedDegraded(&state))
+                formatArray(msg, tr(L"%d Hz not confirmed: 8K dongle on USB 1.1 Full-Speed (1000 Hz max). Replug into a rear motherboard USB port.",
+                                    L"未确认切到 %d Hz：8K 接收器当前处于 USB 1.1 降速模式（上限 1000 Hz），请改插主板背面原生 USB 口重插。"), job.desired[0]);
             else if (!job.failed && !finalVerified)
                 formatArray(msg, tr(L"%d confirmed. Final readback differed; unconfirmed edits kept.",
                                     L"已确认 %d 项。最终读回存在差异，未确认编辑已保留。"), job.applied);
@@ -822,6 +839,20 @@ static void handleControl(int id, int event) {
         mapDirty = 0; mapTarget = mapDonor = -1; inputsChanged();
         if (offline) { maps(); return; }
         memset(&job, 0, sizeof job); job.before = state; begin(MAPPING); return;
+    }
+    if ((id == 621 || id == 622 || id == 623) && event == BN_CLICKED) {
+        if (offline) {
+            state.wl.supported = 1;
+            if (id == 621) state.wl.flags ^= WL_FLAG_ENABLE;
+            else if (id == 622) { state.wl.hitCnt = 0; state.wl.missCnt = 0; state.wl.onTimeStreak = 0; }
+            renderWiredLateRead(); return;
+        }
+        if (!online) return;
+        memset(&job, 0, sizeof job); job.before = state;
+        if (id == 621) { job.wlEnable = !(state.wl.flags & WL_FLAG_ENABLE); begin(WL_TOGGLE); }
+        else if (id == 622) begin(WL_RESET);
+        else begin(WL_REFRESH);
+        return;
     }
     if (!online) return;
     if (id == 215 && event == CBN_SELCHANGE) {
@@ -1614,7 +1645,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE prev, LPSTR commandLine, int sh
         }
         {
             int i;
-            for (i = 0; i < 4; i++) { showPage(i); if ((int)SendMessageW(ui(100), TABGET, 0, 0) != i) return 10 + i; }
+            for (i = 0; i < 5; i++) { showPage(i); if ((int)SendMessageW(ui(100), TABGET, 0, 0) != i) return 10 + i; }
             for (i = 0; i < 5; i++) if (!ui(400 + i) || !ui(430 + i)) return 20;
         }
         {

@@ -7,7 +7,14 @@
 
 int discover(void);
 int bindDevice(int index);
+#define USB_SPEED_UNKNOWN (-1)
+#define USB_SPEED_LOW     0
+#define USB_SPEED_FULL    1
+#define USB_SPEED_HIGH    2
+#define USB_SPEED_SUPER   3
+
 int connectedPid(void);
+int connectedUsbSpeed(void);
 int discoveredPid(int index);
 int probeSensorHook(void); /* 1 confirmed, 0 rejected, -1 inconclusive/busy */
 void disconnectDevice(void);

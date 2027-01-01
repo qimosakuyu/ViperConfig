@@ -226,10 +226,21 @@ static void layoutMapping(void)
     layoutLabel(3, -1, layoutText(L"Select a destination in the list. Current session only.", L"在列表中选择目标按键。仅应用到当前会话。"), 26, 365, 380, 12);
 }
 
+static void layoutWiredSync(void)
+{
+    layoutControl(4, -1, L"BUTTON", layoutText(L"Wired USB SOF Late-Read (0B:86)", L"有线 USB SOF 晚读同步 (0B:86)"),
+        BS_GROUPBOX, 0, 25, 118, 393, 258);
+    layoutLabel(4, 620, L"", 40, 144, 362, 16);
+    layoutButton(4, 621, layoutText(L"Enable Wired Late-Read", L"开启有线晚读"), 40, 172, 152, 22);
+    layoutButton(4, 622, layoutText(L"Reset Counters", L"重置计数"), 200, 172, 96, 22);
+    layoutButton(4, 623, layoutText(L"Refresh", L"刷新遥测"), 304, 172, 96, 22);
+    layoutLabel(4, 624, L"", 40, 208, 362, 152);
+}
+
 void showPage(int page)
 {
     int i;
-    if (page < 0 || page > 3) return;
+    if (page < 0 || page > 4) return;
     SendMessageW(ui(100), LAYOUT_TAB_SET_SELECTION, page, 0);
     for (i = 0; i < layoutCount; ++i)
         ShowWindow(layoutItems[i].handle,
@@ -251,8 +262,8 @@ void buildLayout(HWND root, int chinese)
     int i;
     HWND tab;
     LayoutTabItemW item;
-    LPCWSTR en[] = {L"Basic", L"Advanced Sensor", L"Buttons", L"Button Mapping"};
-    LPCWSTR zh[] = {L"基础设置", L"高级传感器", L"按键", L"按键映射"};
+    LPCWSTR en[] = {L"Basic", L"Advanced Sensor", L"Buttons", L"Button Mapping", L"Wired Sync"};
+    LPCWSTR zh[] = {L"基础设置", L"高级传感器", L"按键", L"按键映射", L"有线晚读"};
     for (i = layoutCount - 1; i >= 0; --i)
         if (IsWindow(layoutItems[i].handle)) DestroyWindow(layoutItems[i].handle);
     layoutCount = 0;
@@ -268,7 +279,7 @@ void buildLayout(HWND root, int chinese)
         0, 12, 88, 420, 307);
     ZeroMemory(&item, sizeof(item));
     item.mask = LAYOUT_TAB_TEXT;
-    for (i = 0; i < 4; ++i) {
+    for (i = 0; i < 5; ++i) {
         item.text = (LPWSTR)layoutText(en[i], zh[i]);
         SendMessageW(tab, LAYOUT_TAB_INSERT_W, i, (LPARAM)&item);
     }
@@ -278,6 +289,7 @@ void buildLayout(HWND root, int chinese)
     layoutAdvanced();
     layoutButtons();
     layoutMapping();
+    layoutWiredSync();
     layoutControl(-1, 105, L"STATIC", L"", SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, 0, 14, 398, 270, 13);
     layoutControl(-1, 111, L"STATIC", L"", SS_RIGHT | SS_NOPREFIX, 0, 288, 398, 144, 13);
     layoutButton(-1, 108, layoutText(L"Export…", L"导出…"), 14, 414, 55, 16);

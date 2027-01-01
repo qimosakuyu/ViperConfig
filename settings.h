@@ -46,4 +46,28 @@ typedef struct {
 
 int readAuthFingerprint(AuthFingerprintInfo *info);
 
+#define WL_FLAG_ENABLE 0x01U
+#define WL_FLAG_ARMED  0x02U
+#define WL_FLAG_LOCKED 0x04U
+#define WL_FLAG_MANUAL 0x08U
+
+typedef struct {
+    int supported;
+    unsigned char flags;
+    unsigned short delayUs;
+    unsigned short lastLoadRelUs;
+    unsigned short lastWaitUs;
+    unsigned short minWaitUs;
+    unsigned short maxWaitUs;
+    unsigned short missCnt;
+    unsigned int hitCnt;
+    unsigned short onTimeStreak;
+    unsigned short minDelayUs;
+    unsigned short maxDelayUs;
+} WiredLateReadInfo;
+
+int readWiredLateRead(WiredLateReadInfo *info);
+int writeWiredLateReadEnable(int enable, WiredLateReadInfo *after);
+int resetWiredLateReadTelemetry(void);
+
 #endif

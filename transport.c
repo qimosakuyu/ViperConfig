@@ -21,6 +21,13 @@ typedef struct {
 } ViperInterface;
 
 typedef struct {
+    DWORD cbSize;
+    GUID ClassGuid;
+    DWORD DevInst;
+    ULONG_PTR Reserved;
+} ViperDevInfo;
+
+typedef struct {
     ULONG size;
     USHORT vendor, product, version;
 } ViperAttributes;
@@ -42,9 +49,16 @@ typedef HANDLE (WINAPI *SetupListFn)(const GUID *, LPCWSTR, HWND, DWORD);
 typedef BOOL (WINAPI *SetupEnumFn)(HANDLE, void *, const GUID *, DWORD, ViperInterface *);
 typedef BOOL (WINAPI *SetupDetailFn)(HANDLE, ViperInterface *, void *, DWORD, DWORD *, void *);
 typedef BOOL (WINAPI *SetupDestroyFn)(HANDLE);
+typedef HANDLE (WINAPI *SetupCreateFn)(const GUID *, HWND);
+typedef BOOL (WINAPI *SetupOpenIfaceFn)(HANDLE, LPCWSTR, DWORD, ViperInterface *);
+typedef DWORD (WINAPI *CmGetParentFn)(DWORD *, DWORD, ULONG);
+typedef DWORD (WINAPI *CmGetDevIdFn)(DWORD, LPWSTR, ULONG, ULONG);
+typedef DWORD (WINAPI *CmGetIfaceListSizeFn)(ULONG *, const GUID *, LPCWSTR, ULONG);
+typedef DWORD (WINAPI *CmGetIfaceListFn)(const GUID *, LPCWSTR, LPWSTR, ULONG, ULONG);
+typedef DWORD (WINAPI *CmGetDevNodeRegPropFn)(DWORD, ULONG, ULONG *, void *, ULONG *, ULONG);
 
 static struct {
-    HMODULE hid, setup;
+    HMODULE hid, setup, cfgmgr;
     HidGuidFn guid;
     HidAttrFn attributes;
     HidPreparsedFn preparsed;
@@ -55,13 +69,20 @@ static struct {
     SetupEnumFn enumerate;
     SetupDetailFn detail;
     SetupDestroyFn destroy;
+    SetupCreateFn createList;
+    SetupOpenIfaceFn openIface;
+    CmGetParentFn cmParent;
+    CmGetDevIdFn cmDevId;
+    CmGetIfaceListSizeFn cmIfaceSize;
+    CmGetIfaceListFn cmIfaceList;
+    CmGetDevNodeRegPropFn cmRegProp;
     int ready;
 } api;
 
 static CRITICAL_SECTION guard;
 static volatile LONG guardState;
 static HANDLE active = INVALID_HANDLE_VALUE;
-static int activePid, deviceCount;
+static int activePid, deviceCount, activeUsbSpeed = -1;
 static int discoveredPids[DEVICE_LIMIT];
 static wchar_t discoveredIdentities[DEVICE_LIMIT][80];
 static int discoveredProbed[DEVICE_LIMIT];
@@ -102,6 +123,16 @@ static int loadApi(void) {
     api.enumerate = (SetupEnumFn)(void *)GetProcAddress(api.setup, "SetupDiEnumDeviceInterfaces");
     api.detail = (SetupDetailFn)(void *)GetProcAddress(api.setup, "SetupDiGetDeviceInterfaceDetailW");
     api.destroy = (SetupDestroyFn)(void *)GetProcAddress(api.setup, "SetupDiDestroyDeviceInfoList");
+    api.createList = (SetupCreateFn)(void *)GetProcAddress(api.setup, "SetupDiCreateDeviceInfoList");
+    api.openIface = (SetupOpenIfaceFn)(void *)GetProcAddress(api.setup, "SetupDiOpenDeviceInterfaceW");
+    api.cfgmgr = LoadLibraryExW(L"cfgmgr32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (api.cfgmgr) {
+        api.cmParent = (CmGetParentFn)(void *)GetProcAddress(api.cfgmgr, "CM_Get_Parent");
+        api.cmDevId = (CmGetDevIdFn)(void *)GetProcAddress(api.cfgmgr, "CM_Get_Device_IDW");
+        api.cmIfaceSize = (CmGetIfaceListSizeFn)(void *)GetProcAddress(api.cfgmgr, "CM_Get_Device_Interface_List_SizeW");
+        api.cmIfaceList = (CmGetIfaceListFn)(void *)GetProcAddress(api.cfgmgr, "CM_Get_Device_Interface_ListW");
+        api.cmRegProp = (CmGetDevNodeRegPropFn)(void *)GetProcAddress(api.cfgmgr, "CM_Get_DevNode_Registry_PropertyW");
+    }
     api.ready = api.guid && api.attributes && api.preparsed && api.freePreparsed &&
                 api.caps && api.set && api.get && api.list && api.enumerate &&
                 api.detail && api.destroy;
@@ -285,8 +316,10 @@ static int exchangeStatus(HANDLE h, int txid, int cls, int cmd, const BYTE *args
         (len && !args) || (unsigned)cls > 255 || (unsigned)cmd > 255) return 0;
     readOnly = (cmd & 0x80) != 0;
     if (cls == 0x0b && cmd == 0x86) {
-        if (!((len == 4 && (t[9] == 1 || t[9] == 2)) || (len == 17 && t[9] == 0x1f))) return 0;
-        readOnly = (t[9] == 2 || t[9] == 0x1f);
+        if (!((len == 4 && (t[9] == 1 || t[9] == 2 || t[9] == 0x15)) ||
+              (len == 17 && t[9] == 0x1f) ||
+              (len == 24 && (t[9] == 0x13 || t[9] == 0x14)))) return 0;
+        readOnly = (t[9] == 2 || t[9] == 0x1f || t[9] == 0x14);
     }
     t[2] = (BYTE)txid; t[6] = (BYTE)len; t[7] = (BYTE)cls; t[8] = (BYTE)cmd;
     t[89] = packetXor(t);
@@ -315,7 +348,7 @@ static int exchangeStatus(HANDLE h, int txid, int cls, int cmd, const BYTE *args
                     if (replyStatus) *replyStatus = -1;
                     return 0;
                 }
-                if (cls == 0x0b && cmd == 0x86) need = (t[9] == 0x1f ? 17 : 4);
+                if (cls == 0x0b && cmd == 0x86) need = (t[9] == 0x1f ? 17 : ((t[9] == 0x13 || t[9] == 0x14) ? 24 : 4));
                 else if (cls == 0x00 && cmd == 0x81) need = 2;
                 else if (cls == 0x00 && cmd == 0x87) need = 4;
                 else if (cls == 0x00 && cmd == 0xc0) need = len == 1 ? 1 : 2;
@@ -339,9 +372,10 @@ static int exchangeStatus(HANDLE h, int txid, int cls, int cmd, const BYTE *args
                     return 0;
                 }
                 if (cls == 0x0b && cmd == 0x86 &&
-                    (r[9] != 0xaa || (t[9] != 0x1f && (r[10] != t[10] || r[11] != t[11])))) {
+                    (r[9] != 0xaa || (t[9] != 0x1f && t[9] != 0x13 && t[9] != 0x14 && t[9] != 0x15 &&
+                                      (r[10] != t[10] || r[11] != t[11])))) {
                     /* Stock dispatchers echo unchanged arguments as success. */
-                    if (replyStatus && (t[9] == 0x1f || !memcmp(r + 9, t + 9, 4))) *replyStatus = 5;
+                    if (replyStatus && (t[9] == 0x1f || t[9] == 0x13 || t[9] == 0x14 || t[9] == 0x15 || !memcmp(r + 9, t + 9, 4))) *replyStatus = 5;
                     return 0;
                 }
                 if (out) {
@@ -392,7 +426,80 @@ int discoveredPid(int index) {
     return p;
 }
 
+/* Query Windows negotiated USB link speed via parent USB hub IOCTL_USB_GET_NODE_CONNECTION_INFORMATION_EX.
+   Returns 0=Low, 1=Full, 2=High, 3=Super, or -1=Unknown. No admin privileges required. */
+static int queryUsbSpeedForPath(const wchar_t *path) {
+    static const GUID hubGuid = {0xf18a0e88U, 0xc30cU, 0x11d0U, {0x88, 0x15, 0x00, 0xa0, 0xc9, 0x06, 0xbe, 0xd8}};
+    HANDLE set;
+    ViperInterface iface;
+    ViperDevInfo node;
+    DWORD needed = 0, devInst = 0;
+    int step;
+    if (!path || !path[0] || !api.createList || !api.openIface || !api.detail || !api.destroy ||
+        !api.cmParent || !api.cmDevId || !api.cmIfaceSize || !api.cmIfaceList || !api.cmRegProp)
+        return -1;
+    set = api.createList(NULL, NULL);
+    if (set == INVALID_HANDLE_VALUE) return -1;
+    memset(&iface, 0, sizeof(iface));
+    memset(&node, 0, sizeof(node));
+    iface.cbSize = sizeof(iface);
+    node.cbSize = sizeof(node);
+    if (!api.openIface(set, path, 0, &iface)) {
+        api.destroy(set);
+        return -1;
+    }
+    (void)api.detail(set, &iface, NULL, 0, &needed, &node);
+    devInst = node.DevInst;
+    api.destroy(set);
+    if (!devInst) return -1;
+    for (step = 0; step < 8; ++step) {
+        DWORD parent = 0;
+        wchar_t hubId[260];
+        ULONG hubLen = 0;
+        if (api.cmParent(&parent, devInst, 0) != 0 || !parent) break;
+        if (api.cmDevId(parent, hubId, 260, 0) == 0 &&
+            api.cmIfaceSize(&hubLen, &hubGuid, hubId, 0) == 0 &&
+            hubLen > 2 && hubLen <= 512) {
+            wchar_t hubPath[512];
+            if (api.cmIfaceList(&hubGuid, hubId, hubPath, hubLen, 0) == 0 && hubPath[0]) {
+                DWORD portNum = 0;
+                ULONG regType = 0, portLen = sizeof(portNum);
+                if (api.cmRegProp(devInst, 0x1DU, &regType, &portNum, &portLen, 0) == 0 && portNum > 0) {
+                    HANDLE hHub = CreateFileW(hubPath, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                              NULL, OPEN_EXISTING, 0, NULL);
+                    if (hHub == INVALID_HANDLE_VALUE)
+                        hHub = CreateFileW(hubPath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                           NULL, OPEN_EXISTING, 0, NULL);
+                    if (hHub != INVALID_HANDLE_VALUE) {
+                        BYTE ioBuf[512];
+                        DWORD retBytes = 0;
+                        BOOL ok;
+                        memset(ioBuf, 0, sizeof(ioBuf));
+                        ioBuf[0] = (BYTE)(portNum & 0xFFU);
+                        ioBuf[1] = (BYTE)((portNum >> 8) & 0xFFU);
+                        ioBuf[2] = (BYTE)((portNum >> 16) & 0xFFU);
+                        ioBuf[3] = (BYTE)((portNum >> 24) & 0xFFU);
+                        ok = DeviceIoControl(hHub, 0x00220448U, ioBuf, (DWORD)sizeof(ioBuf),
+                                             ioBuf, (DWORD)sizeof(ioBuf), &retBytes, NULL);
+                        CloseHandle(hHub);
+                        if (ok && retBytes >= 35) {
+                            DWORD connStatus = (DWORD)ioBuf[31] | ((DWORD)ioBuf[32] << 8) |
+                                               ((DWORD)ioBuf[33] << 16) | ((DWORD)ioBuf[34] << 24);
+                            if (connStatus == 1U && ioBuf[23] <= 3U)
+                                return (int)ioBuf[23];
+                        }
+                    }
+                    return -1;
+                }
+            }
+        }
+        devInst = parent;
+    }
+    return -1;
+}
+
 static void closeActive(void) {
+    activeUsbSpeed = -1;
     if (active != INVALID_HANDLE_VALUE) CloseHandle(active);
     active = INVALID_HANDLE_VALUE;
     activePid = 0;
@@ -422,11 +529,20 @@ int bindDevice(int index) {
     if (pid && (mouseResponds(h) || (pid == 0xc1 && receiverResponds(h)))) {
         active = h;
         activePid = pid;
+        activeUsbSpeed = queryUsbSpeedForPath(devicePaths[index]);
         result = 1;
     } else CloseHandle(h);
 done:
     LeaveCriticalSection(&guard);
     return result;
+}
+
+int connectedUsbSpeed(void) {
+    int spd;
+    enterTransport();
+    spd = activeUsbSpeed;
+    LeaveCriticalSection(&guard);
+    return spd;
 }
 
 int connectedPid(void) {
